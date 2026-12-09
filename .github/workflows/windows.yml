@@ -103,9 +103,9 @@ jobs:
           $settingsForm = [Activator]::CreateInstance($assembly.GetType('RdsShadow.SettingsForm'), [object[]]@($settings, "$env:TEMP/rds-ui-test.json"))
           try {
             $tabs = @($settingsForm.Controls | Where-Object { $_ -is [Windows.Forms.TabControl] })[0]
-            if ($tabs.TabPages.Count -ne 4 -or $tabs.SelectedTab.Text -ne 'Пользователи') { throw 'Settings groups missing or wrong default' }
+            if ($tabs.TabPages.Count -ne 4 -or $tabs.SelectedTab.Text -ne ([regex]::Unescape('\u041f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u0438'))) { throw 'Settings groups missing or wrong default' }
             $group = $tabs.TabPages[2].Controls[0]
-            if ($group -isnot [Windows.Forms.GroupBox] -or $group.Text -notmatch 'Теневой доступ') { throw 'Server controls not separated' }
+            if ($group -isnot [Windows.Forms.GroupBox] -or $group.Text -notmatch ([regex]::Unescape('\u0422\u0435\u043d\u0435\u0432\u043e\u0439 \u0434\u043e\u0441\u0442\u0443\u043f'))) { throw 'Server controls not separated' }
           } finally { $settingsForm.Dispose() }
           $type = $assembly.GetType('RdsShadow.ConfirmPolicyForm' , $true)
           $form = [Activator]::CreateInstance($type, [object[]]@('Test'))
