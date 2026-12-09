@@ -1,7 +1,7 @@
 name: Windows validation
 on:
   push:
-    branches: [main, feature/1.1-server-settings]
+    branches: [main, feature/1.2-updates-sessions]
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,7 +45,7 @@ jobs:
       - name: Install, check shared storage, uninstall
         shell: pwsh
         run: |
-          $installer = Start-Process (Resolve-Path dist/RdsShadow-1.1.0-setup.exe) -ArgumentList '/S' -Wait -PassThru
+          $installer = Start-Process (Resolve-Path dist/RdsShadow-1.2.0-setup.exe) -ArgumentList '/S' -Wait -PassThru
           if ($installer.ExitCode) { throw 'Installer failed' }
           $folder = Join-Path $env:ProgramFiles RdsShadow
           $data = Join-Path $env:ProgramData RdsShadow
@@ -56,10 +56,23 @@ jobs:
             $sid = $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
             if ($sid -notin @('S-1-5-18','S-1-5-32-544')) { throw "Unexpected shared-data principal: $sid" }
           }
+          $shell = New-Object -ComObject WScript.Shell
+          $shortcut = $shell.CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\RDS Shadow\RDS Shadow.lnk")
+          if ($shortcut.TargetPath -ne "$folder\RdsShadow.exe" -or $shortcut.IconLocation -ne "$folder\RdsShadow.ico,0") { throw 'Shortcut has no persistent icon' }
+          if ((Get-FileHash "$folder\RdsShadow.ico").Hash -ne (Get-FileHash assets/RdsShadow.ico).Hash) { throw 'Installed icon differs' }
+          Add-Type -AssemblyName System.Drawing
+          $icon = [Drawing.Icon]::ExtractAssociatedIcon("$folder\RdsShadow.exe")
+          if ($null -eq $icon) { throw 'Embedded executable icon missing' }
+          $icon.Dispose()
           $sentinel = Join-Path $data 'preserve-test.txt'
           Set-Content $sentinel 'Preserve shared data on upgrade and uninstall'
-          $upgrade = Start-Process (Resolve-Path dist/RdsShadow-1.1.0-setup.exe) -ArgumentList '/S' -Wait -PassThru
+          $upgrade = Start-Process (Resolve-Path dist/RdsShadow-1.2.0-setup.exe) -ArgumentList "/S /UPDATE /D=$folder" -Wait -PassThru
           if ($upgrade.ExitCode -or !(Test-Path $sentinel)) { throw 'Upgrade failed or removed shared data' }
+          $held = [IO.File]::Open("$folder\RdsShadow.exe", 'Open', 'Read', 'Read')
+          try {
+            $blocked = Start-Process (Resolve-Path dist/RdsShadow-1.2.0-setup.exe) -ArgumentList "/S /UPDATE /D=$folder" -Wait -PassThru
+            if ($blocked.ExitCode -eq 0) { throw 'Installer replaced in-use executable' }
+          } finally { $held.Dispose() }
           $uninstall = Start-Process "$folder\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
           Start-Sleep 3
           if (Test-Path "$folder\RdsShadow.exe") { throw 'Uninstall left application executable' }
@@ -67,19 +80,34 @@ jobs:
       - name: Portable installer mode
         shell: pwsh
         run: |
-          $portable = Start-Process (Resolve-Path dist/RdsShadow-1.1.0-setup.exe) -ArgumentList '/S /PORTABLE' -Wait -PassThru
+          $portable = Start-Process (Resolve-Path dist/RdsShadow-1.2.0-setup.exe) -ArgumentList '/S /PORTABLE' -Wait -PassThru
           if ($portable.ExitCode) { throw 'Portable extraction failed' }
           $folder = Join-Path (Resolve-Path dist) RdsShadow-portable
           if (!(Test-Path "$folder/portable.mode") -or !(Test-Path "$folder/RdsShadow.exe")) { throw 'Portable payload missing' }
           if (Test-Path "$folder/installed.mode") { throw 'Portable mode marked as installed' }
           if (Test-Path 'HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/RdsShadow') { throw 'Portable created uninstall registration' }
+          Set-Content "$folder/preserve-test.txt" 'portable data'
+          $sleeper = Start-Process powershell.exe -ArgumentList '-NoProfile -Command Start-Sleep 3' -PassThru
+          $upgrade = Start-Process (Resolve-Path dist/RdsShadow-1.2.0-setup.exe) -ArgumentList "/S /UPDATE /PORTABLE /WAITPID=$($sleeper.Id) /D=$folder" -Wait -PassThru
+          if ($upgrade.ExitCode -or !(Test-Path "$folder/preserve-test.txt") -or !(Test-Path "$folder/portable.mode")) { throw 'Portable update lost location or data' }
+          if (!$sleeper.HasExited) { throw 'Updater did not wait for parent' }
+          $wrong = Start-Process (Resolve-Path dist/RdsShadow-1.2.0-setup.exe) -ArgumentList "/S /UPDATE /D=$folder" -Wait -PassThru
+          if ($wrong.ExitCode -eq 0) { throw 'Update silently switched storage mode' }
       - name: Native confirmation and disabled-policy smoke
         shell: powershell
         run: |
           Add-Type -AssemblyName System.Windows.Forms
           [System.Windows.Forms.Application]::EnableVisualStyles()
           $assembly = [Reflection.Assembly]::LoadFrom((Resolve-Path src/bin/Release/net472/RdsShadow.exe))
-          $type = $assembly.GetType('RdsShadow.ConfirmPolicyForm', $true)
+          $settings = [Activator]::CreateInstance($assembly.GetType('RdsShadow.Settings'))
+          $settingsForm = [Activator]::CreateInstance($assembly.GetType('RdsShadow.SettingsForm'), [object[]]@($settings, "$env:TEMP/rds-ui-test.json"))
+          try {
+            $tabs = @($settingsForm.Controls | Where-Object { $_ -is [Windows.Forms.TabControl] })[0]
+            if ($tabs.TabPages.Count -ne 4 -or $tabs.SelectedTab.Text -ne 'Пользователи') { throw 'Settings groups missing or wrong default' }
+            $group = $tabs.TabPages[2].Controls[0]
+            if ($group -isnot [Windows.Forms.GroupBox] -or $group.Text -notmatch 'Теневой доступ') { throw 'Server controls not separated' }
+          } finally { $settingsForm.Dispose() }
+          $type = $assembly.GetType('RdsShadow.ConfirmPolicyForm' , $true)
           $form = [Activator]::CreateInstance($type, [object[]]@('Test'))
           $button = $type.GetField('ok', [Reflection.BindingFlags]'NonPublic,Instance').GetValue($form)
           try {
@@ -112,6 +140,6 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           path: |
-            dist/RdsShadow-1.1.0-setup.exe
+            dist/RdsShadow-1.2.0-setup.exe
             src/bin/Release/net472/RdsShadow.exe
             src/bin/Release/net472/RdsShadow.exe.config

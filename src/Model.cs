@@ -22,8 +22,10 @@ namespace RdsShadow
     {
         [DataMember] public int Version { get; set; } = 1;
         [DataMember] public int PollSeconds { get; set; } = 15;
+        [DataMember] public bool AutoCheckUpdates { get; set; }
+        [DataMember] public bool IncludePrereleases { get; set; } = true;
         [DataMember] public long Revision { get; set; }
-        [OnDeserializing] private void Defaults(StreamingContext context) { PollSeconds = 15; }
+        [OnDeserializing] private void Defaults(StreamingContext context) { PollSeconds = 15; IncludePrereleases = true; }
         public static readonly int[] PollChoices = { 5, 10, 15, 30, 60 };
         [DataMember] public int IdleMinutes { get; set; } = 1;
         [DataMember] public List<Person> People { get; set; } = new List<Person>();
@@ -89,12 +91,15 @@ namespace RdsShadow
 
     public static class ShadowMode
     {
-        public static string Arguments(int sessionId, int? mode)
+        public static string Arguments(int sessionId, int? mode, bool? control = null)
         {
             if (sessionId <= 0) throw new ArgumentOutOfRangeException(nameof(sessionId));
             if (mode == 0) throw new InvalidOperationException("Теневой доступ выключен на сервере.");
             if (mode.HasValue && (mode < 0 || mode > 4)) throw new InvalidOperationException("Неизвестный режим теневого доступа.");
-            return "/shadow:" + sessionId + (mode == 3 || mode == 4 ? "" : " /control")
+            if (control == true && (mode == 3 || mode == 4))
+                throw new InvalidOperationException("Политика сервера разрешает только просмотр.");
+            bool takeControl = control ?? (mode != 3 && mode != 4);
+            return "/shadow:" + sessionId + (takeControl ? " /control" : "")
                 + (mode == 2 || mode == 4 ? " /noConsentPrompt" : "");
         }
         public static string Describe(int? mode)
@@ -168,14 +173,26 @@ namespace RdsShadow
 
     public static class ShadowGuard
     {
-        public static string Check(Session selected, Session fresh)
+        public static string Check(Session selected, Session fresh) => SessionActionGuard.Check(selected, fresh, SessionAction.Control);
+    }
+
+    public enum SessionAction { Control, View, Disconnect, Logoff, Takeover }
+
+    public static class SessionActionGuard
+    {
+        public static string Check(Session selected, Session fresh, SessionAction action)
         {
+            if (!Enum.IsDefined(typeof(SessionAction), action)) return "Неизвестное действие.";
             if (selected == null || fresh == null) return "Сессия уже завершена. Обновите список.";
             if (string.IsNullOrEmpty(selected.Sid) || selected.Sid != fresh.Sid || selected.Id != fresh.Id
                 || !selected.Logon.HasValue || selected.Logon != fresh.Logon)
                 return "Сессия изменилась. Выберите её заново после обновления.";
             if (fresh.IsCurrent) return "Это ваша собственная сессия.";
-            if (fresh.State != 0) return "Подключение возможно только к подключённой сессии (активной или в простое).";
+            if (fresh.Id <= 0) return "Системный сеанс недоступен.";
+            if (action == SessionAction.Takeover && string.Equals(fresh.Station, "console", StringComparison.OrdinalIgnoreCase))
+                return "Перехват консольного сеанса не поддерживается Windows.";
+            bool allowDisconnected = action == SessionAction.Logoff || action == SessionAction.Takeover;
+            if (fresh.State != 0 && !(allowDisconnected && fresh.State == 4)) return "Действие недоступно для текущего состояния сеанса.";
             return null;
         }
     }

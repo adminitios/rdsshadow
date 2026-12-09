@@ -55,6 +55,23 @@ namespace RdsShadow
             out int read, out int total, ref IntPtr resume);
         [DllImport("Netapi32.dll")] private static extern int NetApiBufferFree(IntPtr buffer);
 
+        [DllImport("wtsapi32.dll", SetLastError = true)]
+        private static extern bool WTSDisconnectSession(IntPtr server, int sessionId, bool wait);
+        [DllImport("wtsapi32.dll", SetLastError = true)]
+        private static extern bool WTSLogoffSession(IntPtr server, int sessionId, bool wait);
+
+        public static void EndConnection(Session selected, SessionAction action)
+        {
+            if (action != SessionAction.Disconnect && action != SessionAction.Logoff) throw new ArgumentOutOfRangeException(nameof(action));
+            // Validate again on the worker immediately before the native action.
+            var fresh = Sessions().FirstOrDefault(s => s.Id == selected.Id);
+            string problem = SessionActionGuard.Check(selected, fresh, action);
+            if (problem != null) throw new InvalidOperationException(problem);
+            bool ok = action == SessionAction.Disconnect ? WTSDisconnectSession(IntPtr.Zero, fresh.Id, true)
+                : WTSLogoffSession(IntPtr.Zero, fresh.Id, true);
+            if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
         private static string QueryText(int id, int kind)
         {
             IntPtr buffer;

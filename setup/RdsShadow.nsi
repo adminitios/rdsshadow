@@ -5,7 +5,7 @@
 !include "x64.nsh"
 !include "FileFunc.nsh"
 Name "RDS Shadow"
-OutFile "..\dist\RdsShadow-1.1.0-setup.exe"
+OutFile "..\dist\RdsShadow-1.2.0-setup.exe"
 InstallDir "$PROGRAMFILES64\RdsShadow"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -14,6 +14,9 @@ ShowUninstDetails show
 Var Portable
 Var PortableCheck
 Var Dialog
+Var Updating
+!define MUI_ICON "..\assets\RdsShadow.ico"
+!define MUI_UNICON "..\assets\RdsShadow.ico"
 !insertmacro MUI_PAGE_WELCOME
 Page custom ModePage ModeLeave
 !define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPre
@@ -39,14 +42,39 @@ Function .onInit
   ${EndIf}
   StrCpy $Portable 0
   ${GetParameters} $R0
+  StrCpy $Updating 0
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Updating 1
+    ClearErrors
+    ${GetOptions} $R0 "/WAITPID=" $R1
+    ${IfNot} ${Errors}
+      System::Call 'kernel32::OpenProcess(i 0x100000, i 0, i R1) p.r2'
+      ${If} $2 P<> 0
+        System::Call 'kernel32::WaitForSingleObject(p r2, i 30000) i.r3'
+        System::Call 'kernel32::CloseHandle(p r2)'
+        ${If} $3 != 0
+          MessageBox MB_ICONSTOP "Программа ещё работает. Закройте её и повторите обновление." /SD IDOK
+          SetErrorLevel 1
+          Abort
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
   ClearErrors
   ${GetOptions} $R0 "/PORTABLE" $R1
   ${IfNot} ${Errors}
     StrCpy $Portable 1
-    StrCpy $INSTDIR "$EXEDIR\RdsShadow-portable"
+    ${If} $Updating == 0
+      StrCpy $INSTDIR "$EXEDIR\RdsShadow-portable"
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 Function ModePage
+  ${If} $Updating == 1
+    Abort
+  ${EndIf}
   !insertmacro MUI_HEADER_TEXT "Режим установки" "Помощник системного администратора для поддержки пользователей терминального сервера"
   nsDialogs::Create 1018
   Pop $Dialog
@@ -68,6 +96,9 @@ Function ModeLeave
   ${EndIf}
 FunctionEnd
 Function DirectoryPre
+  ${If} $Updating == 1
+    Abort
+  ${EndIf}
   ${If} $Portable != ${BST_CHECKED}
     Abort
   ${EndIf}
@@ -108,6 +139,7 @@ Ready:
   ClearErrors
   File "..\src\bin\Release\net472\RdsShadow.exe"
   File "..\src\bin\Release\net472\RdsShadow.exe.config"
+  File "..\assets\RdsShadow.ico"
   File "..\README.md"
   File "..\LICENSE"
   File "..\SECURITY.md"
@@ -131,11 +163,12 @@ Ready:
     ${EndIf}
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     CreateDirectory "$SMPROGRAMS\RDS Shadow"
-    CreateShortcut "$SMPROGRAMS\RDS Shadow\RDS Shadow.lnk" "$INSTDIR\RdsShadow.exe"
+    CreateShortcut "$SMPROGRAMS\RDS Shadow\RDS Shadow.lnk" "$INSTDIR\RdsShadow.exe" "" "$INSTDIR\RdsShadow.ico" 0
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayName" "RDS Shadow"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayVersion" "1.1.0"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayVersion" "1.2.0"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "InstallLocation" "$INSTDIR"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayIcon" "$INSTDIR\RdsShadow.ico,0"
     WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "NoModify" 1
     WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "NoRepair" 1
   ${EndIf}
@@ -157,6 +190,7 @@ InstallFailed:
   SetErrorLevel 1
   Abort
 Done:
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 Section "Uninstall"
   SetShellVarContext all
@@ -165,6 +199,7 @@ Section "Uninstall"
   Delete "$INSTDIR\RdsShadow.exe"
   IfErrors UninstallBusy 0
   Delete "$INSTDIR\RdsShadow.exe.config"
+  Delete "$INSTDIR\RdsShadow.ico"
   Delete "$INSTDIR\installed.mode"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE"

@@ -67,6 +67,56 @@ static class Tests
         Throws(() => ShadowMode.Arguments(7, 0), "Disabled policy blocks launching");
         Throws(() => ShadowMode.Arguments(7, 99), "Unknown policy fails closed");
         Throws(() => ShadowMode.Arguments(-1, 2), "Invalid session ID rejected");
+        Check(ShadowMode.Arguments(7, 2, false) == "/shadow:7 /noConsentPrompt", "Explicit view never requests control");
+        Check(ShadowMode.Arguments(7, 1, false) == "/shadow:7", "View respects consent");
+        Throws(() => ShadowMode.Arguments(7, 3, true), "Explicit control rejects view-only policy");
+        fresh.Logon = s.Logon; fresh.State = 4;
+        Check(SessionActionGuard.Check(s, fresh, SessionAction.Logoff) == null, "Logoff allowed for disconnected session");
+        Check(SessionActionGuard.Check(s, fresh, SessionAction.Takeover) == null, "Takeover allowed for disconnected session");
+        Check(SessionActionGuard.Check(s, fresh, SessionAction.Disconnect) != null, "Disconnect requires connected session");
+        fresh.Station = "console";
+        Check(SessionActionGuard.Check(s, fresh, SessionAction.Takeover) != null, "Console takeover rejected");
+        fresh.Station = "RDP-Tcp#1"; fresh.State = 0;
+        foreach (SessionAction action in Enum.GetValues(typeof(SessionAction)))
+        {
+            Check(SessionActionGuard.Check(s, fresh, action) == null, "Valid session for " + action);
+            fresh.IsCurrent = true;
+            Check(SessionActionGuard.Check(s, fresh, action) != null, "Own session rejected for " + action);
+            fresh.IsCurrent = false; fresh.Logon = now;
+            Check(SessionActionGuard.Check(s, fresh, action) != null, "Recycled session rejected for " + action);
+            fresh.Logon = s.Logon;
+        }
+        Check(UpdateRules.ParseTag("v1.2.3") == new Version(1,2,3), "Release version parsed");
+        foreach (string tag in new[] { null, "1.2.3", "v1.2", "v1.2.3.4", "v1.2.3-beta", "v1.2.3\n" })
+            Check(UpdateRules.ParseTag(tag) == null, "Malformed version rejected");
+        var release = new PublicRelease { Tag = "v1.3.0", Assets = new System.Collections.Generic.List<ReleaseAsset> {
+            new ReleaseAsset { Name = "RdsShadow-1.3.0-setup.exe", Size = 100, Url = UpdateRules.Repository + "/releases/download/v1.3.0/RdsShadow-1.3.0-setup.exe" },
+            new ReleaseAsset { Name = "SHA256SUMS.txt", Size = 100, Url = UpdateRules.Repository + "/releases/download/v1.3.0/SHA256SUMS.txt" }
+        }};
+        Check(UpdateRules.Select(new[] { release }, new Version(1,2,0,0), false).Version == new Version(1,3,0), "Newer release selected");
+        Check(UpdateRules.Select(new[] { release }, new Version(1,3,0,0), false) == null, "Same version not reinstalled");
+        Check(UpdateRules.Select(new[] { release }, new Version(2,0,0), false) == null, "No downgrade");
+        release.Prerelease = true;
+        Check(UpdateRules.Select(new[] { release }, new Version(1,2,0), false) == null, "Preview excluded from stable channel");
+        Check(UpdateRules.Select(new[] { release }, new Version(1,2,0), true) != null, "Preview channel opt-in");
+        release.Draft = true;
+        Check(UpdateRules.Select(new[] { release }, new Version(1,2,0), true) == null, "Draft never installed");
+        release.Draft = false;
+        string url = release.Assets[0].Url; release.Assets[0].Url = "https://example.com/setup.exe";
+        Throws(() => UpdateRules.Select(new[] { release }, new Version(1,2,0), true), "Foreign installer source blocked");
+        release.Assets[0].Url = url; release.Assets.Add(release.Assets[0]);
+        Throws(() => UpdateRules.Select(new[] { release }, new Version(1,2,0), true), "Duplicate installer blocked");
+        release.Assets.RemoveAt(2); release.Assets[0].Size = 100000000;
+        Throws(() => UpdateRules.Select(new[] { release }, new Version(1,2,0), true), "Oversize installer blocked");
+        string digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        Check(UpdateRules.Checksum(digest + "  app.exe\r\n", "app.exe") == digest, "Checksum exact filename parsed");
+        Throws(() => UpdateRules.Checksum(digest + "  other.exe", "app.exe"), "Wrong checksum filename rejected");
+        Throws(() => UpdateRules.Checksum(digest + "  app.exe\n" + digest + "  app.exe", "app.exe"), "Ambiguous checksum rejected");
+        using (var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("abc"))) Check(UpdateRules.HashMatches(stream, digest), "Known SHA256 vector");
+        using (var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("changed"))) Check(!UpdateRules.HashMatches(stream, digest), "Tampered download rejected");
+        foreach (string address in new[] { "http://github.com/x", "https://github.com.evil.example/x", "https://user@github.com/x", "https://github.com:444/x", "https://example.com/x" })
+            Check(!UpdateRules.AllowedDownloadRedirect(new Uri(address)), "Unsafe redirect blocked");
+        Check(UpdateRules.AllowedDownloadRedirect(new Uri("https://release-assets.githubusercontent.com/file")), "GitHub release CDN allowed");
         string folder = Path.Combine(Path.GetTempPath(), "rds-shadow-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
@@ -74,6 +124,7 @@ static class Tests
             string path = Path.Combine(folder, "settings.json");
             File.WriteAllText(path, "{\"Version\":1,\"IdleMinutes\":1,\"People\":[]}");
             Check(Settings.Load(path).PollSeconds == 15, "Version 1 settings gain default poll interval");
+            Check(!Settings.Load(path).AutoCheckUpdates && Settings.Load(path).IncludePrereleases, "Old settings have explicit update defaults");
             File.Delete(path);
             foreach (int seconds in Settings.PollChoices)
             {
@@ -84,8 +135,10 @@ static class Tests
             var settings = Settings.Load(path);
             Check(settings.People.Count == 0 && settings.IdleMinutes == 1, "Clean first launch");
             settings.People.Add(new Person { Sid = s.Sid, Account = "EXAMPLE\\user01", Name = "Тестовый пользователь" });
+            settings.AutoCheckUpdates = true; settings.IncludePrereleases = false;
             settings.Save(path);
             var read = Settings.Load(path);
+            Check(read.AutoCheckUpdates && !read.IncludePrereleases, "Update preferences persist");
             Check(read.People[0].Name == "Тестовый пользователь" && read.People[0].Sid == s.Sid, "Unicode and SID round-trip");
             read.People[0].Name = "Тестовое имя"; read.Save(path);
             Check(Settings.Load(path).People[0].Name == "Тестовое имя", "Atomic replacement updates main file");

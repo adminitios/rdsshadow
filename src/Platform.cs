@@ -29,12 +29,15 @@ namespace RdsShadow
             if (!Directory.Exists(folder)) Directory.CreateDirectory(folder, acl);
             else Directory.SetAccessControl(folder, acl);
         }
-        public static string SettingsFile()
+        public static bool IsPortable()
         {
             string root = AppDomain.CurrentDomain.BaseDirectory;
-            string local = Path.Combine(root, "RdsShadow.settings.json");
-            if (File.Exists(Path.Combine(root, "portable.mode"))
-                || (!File.Exists(Path.Combine(root, "installed.mode")) && File.Exists(local))) return local;
+            return File.Exists(Path.Combine(root, "portable.mode"))
+                || (!File.Exists(Path.Combine(root, "installed.mode")) && File.Exists(Path.Combine(root, "RdsShadow.settings.json")));
+        }
+        public static string SettingsFile()
+        {
+            if (IsPortable()) return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "RdsShadow.settings.json");
             SecureFolder(SharedFolder);
             return Path.Combine(SharedFolder, "RdsShadow.settings.json");
         }
@@ -52,7 +55,8 @@ namespace RdsShadow
             catch (DllNotFoundException) { }
             catch (EntryPointNotFoundException) { }
         }
-        public SystemForm() { Font = System.Drawing.SystemFonts.MessageBoxFont; AutoScaleMode = AutoScaleMode.Dpi; }
+        private static readonly System.Drawing.Icon appIcon = System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location);
+        public SystemForm() { Icon = appIcon; Font = System.Drawing.SystemFonts.MessageBoxFont; AutoScaleMode = AutoScaleMode.Dpi; }
     }
 
     internal sealed class ConfirmPolicyForm : SystemForm
