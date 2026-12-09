@@ -5,7 +5,7 @@
 !include "x64.nsh"
 !include "FileFunc.nsh"
 Name "RDS Shadow"
-OutFile "..\dist\RdsShadow-1.2.0-setup.exe"
+OutFile "..\dist\RdsShadow-1.2.1-setup.exe"
 InstallDir "$PROGRAMFILES64\RdsShadow"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -15,6 +15,7 @@ Var Portable
 Var PortableCheck
 Var Dialog
 Var Updating
+Var RestartApp
 !define MUI_ICON "..\assets\RdsShadow.ico"
 !define MUI_UNICON "..\assets\RdsShadow.ico"
 !insertmacro MUI_PAGE_WELCOME
@@ -42,11 +43,17 @@ Function .onInit
   ${EndIf}
   StrCpy $Portable 0
   ${GetParameters} $R0
+  StrCpy $RestartApp 0
   StrCpy $Updating 0
   ClearErrors
   ${GetOptions} $R0 "/UPDATE" $R1
   ${IfNot} ${Errors}
     StrCpy $Updating 1
+    ClearErrors
+    ${GetOptions} $R0 "/RESTART" $R1
+    ${IfNot} ${Errors}
+      StrCpy $RestartApp 1
+    ${EndIf}
     ClearErrors
     ${GetOptions} $R0 "/WAITPID=" $R1
     ${IfNot} ${Errors}
@@ -69,6 +76,11 @@ Function .onInit
     ${If} $Updating == 0
       StrCpy $INSTDIR "$EXEDIR\RdsShadow-portable"
     ${EndIf}
+  ${EndIf}
+FunctionEnd
+Function .onInstSuccess
+  ${If} $RestartApp == 1
+    Exec '"$INSTDIR\RdsShadow.exe"'
   ${EndIf}
 FunctionEnd
 Function ModePage
@@ -165,7 +177,7 @@ Ready:
     CreateDirectory "$SMPROGRAMS\RDS Shadow"
     CreateShortcut "$SMPROGRAMS\RDS Shadow\RDS Shadow.lnk" "$INSTDIR\RdsShadow.exe" "" "$INSTDIR\RdsShadow.ico" 0
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayName" "RDS Shadow"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayVersion" "1.2.0"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayVersion" "1.2.1"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "InstallLocation" "$INSTDIR"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayIcon" "$INSTDIR\RdsShadow.ico,0"

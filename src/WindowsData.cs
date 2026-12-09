@@ -16,6 +16,7 @@ namespace RdsShadow
         public string DirectoryName { get; set; } = "";
         public string Name { get; set; } = "";
         public string Source { get; set; } = "";
+        public bool? Disabled { get; set; }
     }
     public sealed class AccountResult
     {
@@ -144,7 +145,7 @@ namespace RdsShadow
             return result;
         }
 
-        public static AccountResult Accounts(Settings saved)
+        public static AccountResult Accounts(Settings saved, bool savedOnly = false)
         {
             var result = new AccountResult();
             var rows = new Dictionary<string, AccountRow>(StringComparer.OrdinalIgnoreCase);
@@ -166,6 +167,15 @@ namespace RdsShadow
                     using (var search = new DirectorySearcher(directory))
                     {
                         search.Filter = "(&(objectCategory=person)(objectClass=user))";
+                        if (savedOnly)
+                        {
+                            if (saved.People.Count == 0) return result;
+                            // Restrict status polling to mapped accounts; binary SID filters cannot inject LDAP syntax.
+                            search.Filter = "(&(objectCategory=person)(objectClass=user)(|" + string.Concat(saved.People.Select(p => {
+                                var id = new SecurityIdentifier(p.Sid); var bytes = new byte[id.BinaryLength]; id.GetBinaryForm(bytes, 0);
+                                return "(objectSid=" + string.Concat(bytes.Select(b => "\\" + b.ToString("x2"))) + ")";
+                            })) + "))";
+                        }
                         search.PageSize = 500;
                         search.ClientTimeout = TimeSpan.FromSeconds(30);
                         search.ServerTimeLimit = TimeSpan.FromSeconds(30);
@@ -176,12 +186,12 @@ namespace RdsShadow
                             if (entry.Properties["objectSid"].Count == 0) continue;
                             var sid = new SecurityIdentifier((byte[])entry.Properties["objectSid"][0], 0);
                             string account;
-                            try { account = sid.Translate(typeof(NTAccount)).Value; }
+                            try { account = savedOnly && rows.ContainsKey(sid.Value) ? rows[sid.Value].Account : sid.Translate(typeof(NTAccount)).Value; }
                             catch (IdentityNotMappedException) { account = Convert.ToString(entry.Properties["sAMAccountName"][0]); }
-                            bool disabled = entry.Properties["userAccountControl"].Count > 0 && (Convert.ToInt32(entry.Properties["userAccountControl"][0]) & 2) != 0;
+                            bool? disabled = entry.Properties["userAccountControl"].Count > 0 ? (bool?)((Convert.ToInt32(entry.Properties["userAccountControl"][0]) & 2) != 0) : null;
                             add(new AccountRow { Sid = sid.Value, Account = account,
                                 DirectoryName = entry.Properties["displayName"].Count > 0 ? Convert.ToString(entry.Properties["displayName"][0]) : "",
-                                Source = disabled ? "Домен · отключена" : "Домен" });
+                                Disabled = disabled, Source = disabled == true ? "Домен · отключена" : "Домен" });
                         }
                     }
                 }
@@ -203,7 +213,7 @@ namespace RdsShadow
                         {
                             var u = (User20)Marshal.PtrToStructure(IntPtr.Add(buffer, i * Marshal.SizeOf(typeof(User20))), typeof(User20));
                             add(new AccountRow { Sid = Sid(Environment.MachineName, u.Name), Account = Environment.MachineName + "\\" + u.Name,
-                                DirectoryName = u.FullName ?? "", Source = (u.Flags & 2) != 0 ? "Локальная · отключена" : "Локальная" });
+                                DirectoryName = u.FullName ?? "", Disabled = (u.Flags & 2) != 0, Source = (u.Flags & 2) != 0 ? "Локальная · отключена" : "Локальная" });
                         }
                     }
                     finally { if (buffer != IntPtr.Zero) NetApiBufferFree(buffer); }
@@ -212,7 +222,7 @@ namespace RdsShadow
             catch (Exception ex) { result.Warning += "Локальные пользователи: " + ex.Message + " "; }
             try
             {
-                foreach (var s in Sessions())
+                foreach (var s in savedOnly ? new List<Session>() : Sessions())
                     if (!rows.ContainsKey(s.Sid)) add(new AccountRow { Sid = s.Sid, Account = s.Account, Source = "Текущая сессия" });
             }
             catch (Exception ex) { result.Warning += "Сессии: " + ex.Message; }

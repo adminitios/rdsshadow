@@ -4,5 +4,5 @@
     <TargetFramework>net8.0</TargetFramework>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../src/Model.cs" Link="Model.cs" /><Compile Include="../src/UpdateModel.cs" Link="UpdateModel.cs" /></ItemGroup>
+  <ItemGroup><Compile Remove="windows/**/*.cs" /><Compile Include="../src/Model.cs" Link="Model.cs" /><Compile Include="../src/UpdateModel.cs" Link="UpdateModel.cs" /></ItemGroup>
 </Project>

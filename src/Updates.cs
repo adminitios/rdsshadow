@@ -85,18 +85,26 @@ namespace RdsShadow
                 if (!UpdateRules.HashMatches(input, digest)) throw new IOException("Сохранённый установщик не прошёл проверку.");
             return path;
         }
-        public static void Install(string installer)
+        internal static ProcessStartInfo InstallerStartInfo(string installer)
         {
             string folder = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
             bool portable = AppPaths.IsPortable();
             if (!portable && !File.Exists(Path.Combine(folder, "installed.mode")))
                 throw new InvalidOperationException("Не определён режим установки. Используйте установщик вручную.");
             using (var self = Process.GetCurrentProcess())
-            using (Process.Start(new ProcessStartInfo {
-                FileName = installer, UseShellExecute = true,
-                Arguments = "/UPDATE /WAITPID=" + self.Id + (portable ? " /PORTABLE" : "") + " /D=" + folder
-            })) { }
+                return new ProcessStartInfo {
+                    FileName = installer,
+                    // Already elevated. ShellExecute can wait for installer UI initialization,
+                    // while the installer waits for this process to exit: use CreateProcess directly.
+                    UseShellExecute = false,
+                    Arguments = "/UPDATE /RESTART /WAITPID=" + self.Id + (portable ? " /PORTABLE" : "") + " /D=" + folder
+                };
         }
+        public static void Install(string installer)
+        {
+            using (Process.Start(InstallerStartInfo(installer))) { }
+        }
+
     }
 
     internal sealed class UpdateForm : SystemForm
@@ -127,7 +135,7 @@ namespace RdsShadow
                 catch (Exception ex) { if (!IsDisposed) info.Text = "Не удалось проверить обновления: " + ex.Message; }
             };
             install.Click += async (s, e) => {
-                if (MessageBox.Show(this, "Перед установкой закройте RDS Shadow у других администраторов. Эта копия будет закрыта; несохранённые изменения настроек будут потеряны. Продолжить?",
+                if (MessageBox.Show(this, "Перед установкой закройте RDS Shadow у других администраторов. Эта копия закроется и запустится снова после успешной установки. Несохранённые изменения настроек будут потеряны. Продолжить?",
                     Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 install.Enabled = false; info.Text = "Загрузка и проверка установщика…";
                 try

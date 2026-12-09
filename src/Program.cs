@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -59,12 +60,49 @@ namespace RdsShadow
         public static void Column(DataGridView g, string title, string property, int weight, bool readOnly = true)
         {
             g.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = title, DataPropertyName = property,
-                Name = property, FillWeight = weight, ReadOnly = readOnly, SortMode = DataGridViewColumnSortMode.NotSortable });
+                Name = property, FillWeight = weight, ReadOnly = readOnly, SortMode = DataGridViewColumnSortMode.Automatic });
+        }
+        public static void AccountStyle(DataGridViewRow row, bool? disabled, bool inactive = false)
+        {
+            Color color = disabled == true && !SystemInformation.HighContrast
+                ? (SystemColors.Window.GetBrightness() > 0.5f ? Color.FromArgb(145, 86, 93) : Color.FromArgb(205, 151, 158))
+                : inactive ? SystemColors.GrayText : SystemColors.WindowText;
+            foreach (DataGridViewCell cell in row.Cells)
+            {
+                // Cell style also overrides the editable Name column's foreground.
+                cell.Style.ForeColor = color;
+                cell.Style.SelectionForeColor = SystemColors.HighlightText;
+                cell.ToolTipText = disabled == true ? "Учётная запись отключена" : disabled == false ? "Учётная запись включена" : "Статус учётной записи не получен";
+            }
+        }
+        public static long DurationMinutes(object value)
+        {
+            string[] parts = Convert.ToString(value).TrimStart('~').Split(':'); long hours, minutes;
+            return parts.Length == 2 && long.TryParse(parts[0], out hours) && long.TryParse(parts[1], out minutes) ? hours * 60 + minutes : -1;
         }
         public static Button Button(string text, EventHandler click)
         {
             var b = new Button { Text = text, UseVisualStyleBackColor = true, AutoSize = true, Height = 32, Padding = new Padding(6, 2, 6, 2), Margin = new Padding(5) };
             b.Click += click; return b;
+        }
+    }
+
+    internal sealed class SortedRows<T> : BindingList<T>
+    {
+        private PropertyDescriptor property;
+        private ListSortDirection direction;
+        public SortedRows(List<T> values) : base(values) { }
+        protected override bool SupportsSortingCore => true;
+        protected override bool IsSortedCore => property != null;
+        protected override PropertyDescriptor SortPropertyCore => property;
+        protected override ListSortDirection SortDirectionCore => direction;
+        protected override void ApplySortCore(PropertyDescriptor column, ListSortDirection order)
+        {
+            var values = (List<T>)Items;
+            var sorted = order == ListSortDirection.Ascending
+                ? values.OrderBy(v => Convert.ToString(column.GetValue(v)), StringComparer.CurrentCultureIgnoreCase).ToList()
+                : values.OrderByDescending(v => Convert.ToString(column.GetValue(v)), StringComparer.CurrentCultureIgnoreCase).ToList();
+            values.Clear(); values.AddRange(sorted); property = column; direction = order; ResetBindings();
         }
     }
 
@@ -78,7 +116,10 @@ namespace RdsShadow
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 15000 };
         private readonly StatusTracker tracker = new StatusTracker();
         private List<Session> sessions = new List<Session>();
-        private bool refreshing, connecting, valid, checkingUpdates;
+        private bool refreshing, connecting, valid, checkingUpdates, readingAccounts;
+        private DateTime accountCheck = DateTime.MinValue;
+        private string accountSet = "";
+        private Dictionary<string, bool?> accountStates = new Dictionary<string, bool?>();
         private DateTime lastUpdateCheck = DateTime.MinValue;
         private readonly CancellationTokenSource closing = new CancellationTokenSource();
         private readonly Button updates = Ui.Button("Обновления", null);
@@ -93,7 +134,7 @@ namespace RdsShadow
             toolbar.Controls.Add(new Label { Text = "Поиск:", AutoSize = true, Margin = new Padding(5, 11, 0, 0) });
             toolbar.Controls.Add(search);
             toolbar.Controls.Add(Ui.Button("Подключиться", async (s, e) => await Connect()));
-            toolbar.Controls.Add(Ui.Button("Обновить", async (s, e) => await RefreshSessions()));
+            toolbar.Controls.Add(Ui.Button("Обновить", async (s, e) => { await RefreshSessions(); await RefreshAccountStates(true); }));
             toolbar.Controls.Add(Ui.Button("Свойства", async (s, e) => await EditSettings()));
             toolbar.Controls.Add(updates);
             updates.Click += (s, e) => { if (!connecting) using (var dialog = new UpdateForm(settings.IncludePrereleases)) dialog.ShowDialog(this); };
@@ -103,6 +144,14 @@ namespace RdsShadow
             Ui.Column(grid, "Время чч:мм", "Duration", 90);
             Ui.Column(grid, "ID сессии", "Id", 65);
             Ui.Column(grid, "Сеанс", "Station", 100);
+            grid.Columns["Id"].DefaultCellStyle.NullValue = "—";
+            grid.SortCompare += (s, e) => {
+                if (e.Column.Name == "Id") e.SortResult = Convert.ToInt32(e.CellValue1).CompareTo(Convert.ToInt32(e.CellValue2));
+                else if (e.Column.Name == "Duration") e.SortResult = Ui.DurationMinutes(e.CellValue1).CompareTo(Ui.DurationMinutes(e.CellValue2));
+                else e.SortResult = StringComparer.CurrentCultureIgnoreCase.Compare(Convert.ToString(e.CellValue1), Convert.ToString(e.CellValue2));
+                if (e.SortResult == 0) e.SortResult = StringComparer.Ordinal.Compare(grid.Rows[e.RowIndex1].Cells[0].Tag as string, grid.Rows[e.RowIndex2].Cells[0].Tag as string);
+                e.Handled = true;
+            };
             grid.ReadOnly = true;
             Controls.Add(grid); Controls.Add(status); Controls.Add(toolbar);
             search.TextChanged += (s, e) => Render();
@@ -145,6 +194,7 @@ namespace RdsShadow
                 if (IsDisposed) return;
                 sessions = fresh; valid = true; grid.Enabled = true;
                 Render();
+                _ = RefreshAccountStates();
                 status.ForeColor = SystemColors.ControlText;
                 status.Text = "Обновлено " + DateTime.Now.ToString("HH:mm:ss") + " · ~ по наблюдению программы";
             }
@@ -158,6 +208,23 @@ namespace RdsShadow
             }
             finally { refreshing = false; }
         }
+        private async Task RefreshAccountStates(bool force = false)
+        {
+            if (IsDisposed || readingAccounts) return;
+            string currentSet = string.Join("|", settings.People.Select(p => p.Sid).OrderBy(s => s));
+            if (!force && currentSet == accountSet && DateTime.UtcNow - accountCheck < TimeSpan.FromMinutes(1)) return;
+            readingAccounts = true; accountCheck = DateTime.UtcNow; accountSet = currentSet;
+            var snapshot = settings;
+            try
+            {
+                var accounts = await Task.Run(() => WindowsData.Accounts(snapshot, true));
+                if (IsDisposed) return;
+                accountStates = accounts.Rows.ToDictionary(r => r.Sid, r => r.Disabled);
+                if (!connecting && grid.ContextMenuStrip?.Visible != true) Render();
+            }
+            catch (Exception) { if (!IsDisposed) { accountStates.Clear(); if (!connecting && grid.ContextMenuStrip?.Visible != true) Render(); } }
+            finally { readingAccounts = false; }
+        }
         private static string Key(Session s, string sid)
         { return s == null ? sid + ":offline" : sid + ":" + s.Id + ":" + s.Logon?.Ticks; }
 
@@ -165,6 +232,8 @@ namespace RdsShadow
         {
             string selectedKey = grid.CurrentRow?.Cells[0].Tag as string;
             int scroll = grid.FirstDisplayedScrollingRowIndex;
+            var sortColumn = grid.SortedColumn;
+            var sortDirection = grid.SortOrder == SortOrder.Descending ? ListSortDirection.Descending : ListSortDirection.Ascending;
             grid.Rows.Clear();
             var keys = new List<string>();
             string filter = search.Text.Trim();
@@ -180,15 +249,18 @@ namespace RdsShadow
                     if (filter.Length > 0 && p.Name.IndexOf(filter, StringComparison.CurrentCultureIgnoreCase) < 0
                         && account.IndexOf(filter, StringComparison.CurrentCultureIgnoreCase) < 0) continue;
                     int index = grid.Rows.Add(p.Name, account, state.Text + (s?.IsCurrent == true ? " · ваша" : ""),
-                        state.Duration, s == null ? "—" : s.Id.ToString(), s?.Station ?? "—");
+                        state.Duration, s == null ? (object)null : s.Id, s?.Station ?? "—");
                     var row = grid.Rows[index]; row.Tag = s; row.Cells[0].Tag = key;
-                    row.Cells[3].ToolTipText = state.Hint;
-                    if (s == null || s.State == 4) row.DefaultCellStyle.ForeColor = SystemColors.GrayText;
-                    
-                    if (key == selectedKey) grid.CurrentCell = row.Cells[0];
+                    bool? disabled;
+                    accountStates.TryGetValue(p.Sid, out disabled);
+                    Ui.AccountStyle(row, disabled, s == null || s.State == 4);
+                    row.Cells[3].ToolTipText += " · " + state.Hint;
                 }
             }
             tracker.Retain(keys);
+            if (sortColumn != null) grid.Sort(sortColumn, sortDirection);
+            foreach (DataGridViewRow row in grid.Rows)
+                if ((row.Cells[0].Tag as string) == selectedKey) { grid.CurrentCell = row.Cells[0]; break; }
             if (scroll >= 0 && scroll < grid.Rows.Count) grid.FirstDisplayedScrollingRowIndex = scroll;
         }
 
@@ -320,6 +392,9 @@ namespace RdsShadow
             grid.Columns["Name"].DefaultCellStyle.BackColor = SystemColors.Info;
             grid.Columns["Name"].DefaultCellStyle.ForeColor = SystemColors.InfoText;
             grid.EditMode = DataGridViewEditMode.EditOnEnter;
+            grid.DataBindingComplete += (s, e) => {
+                foreach (DataGridViewRow row in grid.Rows) Ui.AccountStyle(row, (row.DataBoundItem as AccountRow)?.Disabled);
+            };
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 52, FlowDirection = FlowDirection.RightToLeft };
             save = Ui.Button("Сохранить", (s, e) => Save());
             var cancel = Ui.Button("Отмена", (s, e) => { DialogResult = DialogResult.Cancel; Close(); });
@@ -410,9 +485,15 @@ namespace RdsShadow
         private void Bind()
         {
             grid.EndEdit();
+            string selectedSid = (grid.CurrentRow?.DataBoundItem as AccountRow)?.Sid;
+            var sortColumn = grid.SortedColumn;
+            var direction = grid.SortOrder == SortOrder.Descending ? ListSortDirection.Descending : ListSortDirection.Ascending;
             string term = search.Text.Trim();
-            grid.DataSource = rows.Where(r => term.Length == 0 || (r.Account + " " + r.Name + " " + r.DirectoryName)
-                .IndexOf(term, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList();
+            grid.DataSource = new SortedRows<AccountRow>(rows.Where(r => term.Length == 0 || (r.Account + " " + r.Name + " " + r.DirectoryName)
+                .IndexOf(term, StringComparison.CurrentCultureIgnoreCase) >= 0).ToList());
+            if (sortColumn != null) grid.Sort(sortColumn, direction);
+            foreach (DataGridViewRow row in grid.Rows)
+                if ((row.DataBoundItem as AccountRow)?.Sid == selectedSid) { grid.CurrentCell = row.Cells[0]; break; }
         }
         private void Save()
         {
