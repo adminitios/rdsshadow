@@ -333,6 +333,7 @@ namespace RdsShadow
             var users = new TabPage("Пользователи"); var general = new TabPage("Общие");
             var server = new TabPage("Сервер"); var updatePage = new TabPage("Обновления");
             tabs.TabPages.AddRange(new[] { users, general, server, updatePage });
+            tabs.SelectedIndex = 0;
             users.Controls.Add(grid); users.Controls.Add(note); users.Controls.Add(toolbar);
             var generalGroup = new GroupBox { Text = "Обновление списка и статусы", Dock = DockStyle.Top, Height = 145, Padding = new Padding(12) };
             var generalFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
