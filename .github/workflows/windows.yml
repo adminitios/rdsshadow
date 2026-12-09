@@ -94,6 +94,7 @@ jobs:
           $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
           $before = Get-ItemProperty -LiteralPath $key -Name Shadow -ErrorAction SilentlyContinue
           $policy = $assembly.GetType('RdsShadow.WindowsPolicy', $true)
+          [Threading.SynchronizationContext]::SetSynchronizationContext($null)
           try {
             $task = $policy.GetMethod('Apply').Invoke($null, [object[]]@([int]0))
             $task.GetAwaiter().GetResult()
