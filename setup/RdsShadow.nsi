@@ -110,6 +110,8 @@ Ready:
   File "..\src\bin\Release\net472\RdsShadow.exe.config"
   File "..\README.md"
   File "..\LICENSE"
+  File "..\SECURITY.md"
+  File "..\CHANGELOG.md"
   IfErrors InstallFailed 0
   ${If} $Portable == ${BST_CHECKED}
     FileOpen $0 "$INSTDIR\portable.mode" w
@@ -166,6 +168,8 @@ Section "Uninstall"
   Delete "$INSTDIR\installed.mode"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\SECURITY.md"
+  Delete "$INSTDIR\CHANGELOG.md"
   Delete "$INSTDIR\Uninstall.exe"
   Delete "$SMPROGRAMS\RDS Shadow\RDS Shadow.lnk"
   RMDir "$SMPROGRAMS\RDS Shadow"

@@ -73,6 +73,37 @@ jobs:
           if (!(Test-Path "$folder/portable.mode") -or !(Test-Path "$folder/RdsShadow.exe")) { throw 'Portable payload missing' }
           if (Test-Path "$folder/installed.mode") { throw 'Portable mode marked as installed' }
           if (Test-Path 'HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/RdsShadow') { throw 'Portable created uninstall registration' }
+      - name: Native confirmation and disabled-policy smoke
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.Application]::EnableVisualStyles()
+          $assembly = [Reflection.Assembly]::LoadFrom((Resolve-Path src/bin/Release/net472/RdsShadow.exe))
+          $type = $assembly.GetType('RdsShadow.ConfirmPolicyForm', $true)
+          $form = [Activator]::CreateInstance($type, [object[]]@('Test'))
+          $button = $type.GetField('ok', [Reflection.BindingFlags]'NonPublic,Instance').GetValue($form)
+          try {
+            $form.Show()
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            while ($clock.ElapsedMilliseconds -lt 4000) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }
+            if ($button.Enabled) { throw 'Confirmation enabled before five seconds' }
+            while ($clock.ElapsedMilliseconds -lt 5300) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 }
+            if (!$button.Enabled) { throw 'Confirmation did not enable after countdown' }
+            if ($null -ne $form.AcceptButton) { throw 'Confirmation must not be the default Enter action' }
+          } finally { $form.Close(); $form.Dispose() }
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+          $before = Get-ItemProperty -LiteralPath $key -Name Shadow -ErrorAction SilentlyContinue
+          $policy = $assembly.GetType('RdsShadow.WindowsPolicy', $true)
+          try {
+            $task = $policy.GetMethod('Apply').Invoke($null, [object[]]@([int]0))
+            $task.GetAwaiter().GetResult()
+            if ($policy.GetMethod('Read').Invoke($null, $null) -ne 0) { throw 'Disabled policy readback failed' }
+            if (!(Get-ChildItem "$env:ProgramData/RdsShadow/policy-*.json")) { throw 'Policy backup missing' }
+          } finally {
+            if ($null -ne $before -and $null -ne $before.Shadow) {
+              New-ItemProperty -LiteralPath $key -Name Shadow -Value $before.Shadow -PropertyType DWord -Force | Out-Null
+            } else { Remove-ItemProperty -LiteralPath $key -Name Shadow -ErrorAction SilentlyContinue }
+          }
       - name: Save tested release files
         uses: actions/upload-artifact@v4
         with:
