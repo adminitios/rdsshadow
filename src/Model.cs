@@ -1,0 +1,133 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+
+namespace RdsShadow
+{
+    [DataContract]
+    public sealed class Person
+    {
+        [DataMember] public string Sid { get; set; } = "";
+        [DataMember] public string Account { get; set; } = "";
+        [DataMember] public string Name { get; set; } = "";
+    }
+
+    [DataContract]
+    public sealed class Settings
+    {
+        [DataMember] public int Version { get; set; } = 1;
+        [DataMember] public int IdleMinutes { get; set; } = 1;
+        [DataMember] public List<Person> People { get; set; } = new List<Person>();
+
+        public void Validate()
+        {
+            if (Version != 1 || IdleMinutes < 1 || IdleMinutes > 240 || People == null)
+                throw new InvalidDataException("Неверный формат настроек или порог простоя.");
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in People)
+                if (p == null || string.IsNullOrWhiteSpace(p.Sid) || !p.Sid.StartsWith("S-1-", StringComparison.Ordinal)
+                    || string.IsNullOrWhiteSpace(p.Account) || string.IsNullOrWhiteSpace(p.Name) || !ids.Add(p.Sid))
+                    throw new InvalidDataException("Неверное или повторяющееся сопоставление пользователя.");
+        }
+
+        public static Settings Load(string path)
+        {
+            if (!File.Exists(path)) return new Settings();
+            using (var f = File.OpenRead(path))
+            {
+                var s = (Settings)new DataContractJsonSerializer(typeof(Settings)).ReadObject(f);
+                if (s == null) throw new InvalidDataException("Пустые настройки.");
+                s.Validate();
+                return s;
+            }
+        }
+
+        public void Save(string path)
+        {
+            Validate();
+            var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var f = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    new DataContractJsonSerializer(typeof(Settings)).WriteObject(f, this);
+                    f.Flush(true);
+                }
+                if (File.Exists(path)) File.Replace(temp, path, path + ".bak");
+                else File.Move(temp, path);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+    }
+
+    public sealed class Session
+    {
+        public int Id;
+        public string Sid = "", Account = "", Station = "";
+        public int State;
+        public DateTime? LastInput, Connected, Disconnected, Logon;
+        public DateTime Now;
+        public bool IsCurrent;
+    }
+
+    public sealed class StatusValue
+    {
+        public string Text = "", Duration = "", Hint = "";
+    }
+
+    public sealed class StatusTracker
+    {
+        private readonly Dictionary<string, Tuple<string, DateTime>> observed = new Dictionary<string, Tuple<string, DateTime>>();
+        public static string Hours(TimeSpan span)
+        {
+            if (span < TimeSpan.Zero) span = TimeSpan.Zero;
+            return ((long)span.TotalHours).ToString("00") + ":" + span.Minutes.ToString("00");
+        }
+        public static string State(Session s, int idleMinutes)
+        {
+            if (s == null) return "Нет сессии";
+            if (s.State == 4) return "Отключился";
+            if (s.State != 0) return "Состояние " + s.State;
+            if (!s.LastInput.HasValue) return "Подключён (простой неизвестен)";
+            return s.Now - s.LastInput.Value >= TimeSpan.FromMinutes(idleMinutes) ? "Простой" : "Активен";
+        }
+        public StatusValue Describe(string key, Session s, int idleMinutes, DateTime now)
+        {
+            string state = State(s, idleMinutes);
+            Tuple<string, DateTime> old;
+            if (!observed.TryGetValue(key, out old) || old.Item1 != state)
+                observed[key] = old = Tuple.Create(state, now);
+            DateTime? since = null;
+            string hint = "Время с момента обнаружения статуса этой программой; ~ означает наблюдаемую длительность.";
+            if (s != null && state == "Простой")
+            { since = s.LastInput; hint = "Время с последнего ввода пользователя."; }
+            else if (s != null && state == "Отключился")
+            { since = s.Disconnected; hint = "Время с отключения RDP-клиента. Сессия остаётся на сервере."; }
+            if (!since.HasValue || since > now)
+                return new StatusValue { Text = state, Duration = "~" + Hours(now - old.Item2), Hint = "Наблюдаемая длительность: " + hint };
+            return new StatusValue { Text = state, Duration = Hours(now - since.Value), Hint = hint };
+        }
+        public void Retain(IEnumerable<string> keys)
+        {
+            var keep = new HashSet<string>(keys);
+            foreach (var k in observed.Keys.Where(k => !keep.Contains(k)).ToArray()) observed.Remove(k);
+        }
+    }
+
+    public static class ShadowGuard
+    {
+        public static string Check(Session selected, Session fresh)
+        {
+            if (selected == null || fresh == null) return "Сессия уже завершена. Обновите список.";
+            if (string.IsNullOrEmpty(selected.Sid) || selected.Sid != fresh.Sid || selected.Id != fresh.Id
+                || !selected.Logon.HasValue || selected.Logon != fresh.Logon)
+                return "Сессия изменилась. Выберите её заново после обновления.";
+            if (fresh.IsCurrent) return "Это ваша собственная сессия.";
+            if (fresh.State != 0) return "Подключение возможно только к подключённой сессии (активной или в простое).";
+            return null;
+        }
+    }
+}
