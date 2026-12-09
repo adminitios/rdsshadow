@@ -5,7 +5,7 @@
 !include "x64.nsh"
 !include "FileFunc.nsh"
 Name "RDS Shadow"
-OutFile "..\dist\RdsShadow-1.2.1-setup.exe"
+OutFile "..\dist\RdsShadow-1.2.2-setup.exe"
 InstallDir "$PROGRAMFILES64\RdsShadow"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -177,7 +177,7 @@ Ready:
     CreateDirectory "$SMPROGRAMS\RDS Shadow"
     CreateShortcut "$SMPROGRAMS\RDS Shadow\RDS Shadow.lnk" "$INSTDIR\RdsShadow.exe" "" "$INSTDIR\RdsShadow.ico" 0
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayName" "RDS Shadow"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayVersion" "1.2.1"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayVersion" "1.2.2"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "InstallLocation" "$INSTDIR"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayIcon" "$INSTDIR\RdsShadow.ico,0"

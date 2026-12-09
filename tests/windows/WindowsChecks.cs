@@ -21,6 +21,10 @@ static class WindowsChecks
     {
         return (Form)Activator.CreateInstance(App.GetType("RdsShadow." + type), new object[] { settings, Path.Combine(Path.GetTempPath(), "rds-unused.json") });
     }
+    static IEnumerable<Control> Descendants(Control root)
+    {
+        foreach (Control child in root.Controls) { yield return child; foreach (var nested in Descendants(child)) yield return nested; }
+    }
     [STAThread]
     static int Main(string[] args)
     {
@@ -52,11 +56,15 @@ static class WindowsChecks
                 var grid = (DataGridView)Field(form, "grid");
                 var now = DateTime.UtcNow;
                 Set(form, "sessions", new List<Session> {
-                    new Session { Sid = people.People[0].Sid, Account = people.People[0].Account, Id = 2, State = 0, Now = now, LastInput = now.AddHours(-100), Logon = now.AddDays(-10), Station = "RDP-Tcp#2" },
+                    new Session { Sid = people.People[0].Sid, Account = people.People[0].Account, Id = 2, IsCurrent = true, State = 0, Now = now, LastInput = now.AddHours(-100), Logon = now.AddDays(-10), Station = "RDP-Tcp#2" },
                     new Session { Sid = people.People[1].Sid, Account = people.People[1].Account, Id = 10, State = 0, Now = now, LastInput = now.AddHours(-9), Logon = now.AddDays(-10), Station = "RDP-Tcp#10" }
                 });
                 Set(form, "accountStates", new Dictionary<string, bool?> { { people.People[0].Sid, true }, { people.People[1].Sid, false } });
                 Call(form, "Render");
+                Check(Descendants(form).OfType<Button>().Count() == 3, "Main toolbar contains only connect, refresh and settings");
+                var ownRow = grid.Rows.Cast<DataGridViewRow>().Single(r => ((Session)r.Tag).IsCurrent);
+                Check(SystemInformation.HighContrast || !ownRow.DefaultCellStyle.BackColor.IsEmpty && Math.Abs(ownRow.DefaultCellStyle.BackColor.R - SystemColors.Window.R) <= 20, "Own session has subtle background");
+                Check(grid.Rows.Cast<DataGridViewRow>().Single(r => !((Session)r.Tag).IsCurrent).DefaultCellStyle.BackColor.IsEmpty, "Other sessions retain normal background");
                 foreach (DataGridViewColumn column in grid.Columns) Check(column.SortMode == DataGridViewColumnSortMode.Automatic, "Main header sortable: " + column.Name);
                 grid.Sort(grid.Columns["Id"], ListSortDirection.Ascending);
                 Check((int)grid.Rows[0].Cells["Id"].Value == 2, "Session ID ascending uses numbers");
@@ -102,6 +110,24 @@ static class WindowsChecks
                 grid.CurrentCell = grid.Rows[0].Cells["Name"]; grid.Rows[0].Cells["Name"].Value = "Edited"; grid.EndEdit();
                 var draft = (Settings)Call(form, "Draft");
                 Check(draft.People.Single(p => p.Sid == people.People[0].Sid).Name == "Edited", "Sorted edits preserve SID mapping");
+            }
+            using (var preview = new Form { ClientSize = new Size(1100, 620) })
+            {
+                var tabs = new TabControl { Dock = DockStyle.Fill };
+                tabs.TabPages.Add((TabPage)App.GetType("RdsShadow.AboutPage").GetMethod("Create").Invoke(null, null));
+                preview.Controls.Add(tabs); preview.Show(); Application.DoEvents();
+                var all = Descendants(preview).ToList();
+                var pictures = all.OfType<PictureBox>().ToList();
+                Check(pictures.Count == 2 && pictures[0].Width > pictures[1].Width && pictures.All(p => p.Image != null), "App icon dominates embedded author logo");
+                var links = all.OfType<LinkLabel>().ToList();
+                Check(links.Count == 3 && links.Count(l => l.Text.Contains("support@itios.ru")) == 1, "About has source, MIT and support links");
+                Check(!all.Any(c => c.Text.Contains("info@") || c.Text.Contains("+7")), "About excludes general email and phone");
+                using (var shot = new Bitmap(preview.ClientSize.Width, preview.ClientSize.Height))
+                {
+                    tabs.DrawToBitmap(shot, new Rectangle(Point.Empty, shot.Size));
+                    shot.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "about-preview.png"));
+                }
+                preview.Close();
             }
             Console.WriteLine("Windows table checks passed."); return 0;
         }

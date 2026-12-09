@@ -1,7 +1,7 @@
 name: Windows validation
 on:
   push:
-    branches: [main, feature/1.2.1-table-status]
+    branches: [main, feature/1.2.2-about]
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,7 +45,7 @@ jobs:
       - name: Install, check shared storage, uninstall
         shell: pwsh
         run: |
-          $installer = Start-Process (Resolve-Path dist/RdsShadow-1.2.1-setup.exe) -ArgumentList '/S' -Wait -PassThru
+          $installer = Start-Process (Resolve-Path dist/RdsShadow-1.2.2-setup.exe) -ArgumentList '/S' -Wait -PassThru
           if ($installer.ExitCode) { throw 'Installer failed' }
           $folder = Join-Path $env:ProgramFiles RdsShadow
           $data = Join-Path $env:ProgramData RdsShadow
@@ -66,11 +66,11 @@ jobs:
           $icon.Dispose()
           $sentinel = Join-Path $data 'preserve-test.txt'
           Set-Content $sentinel 'Preserve shared data on upgrade and uninstall'
-          $upgrade = Start-Process (Resolve-Path dist/RdsShadow-1.2.1-setup.exe) -ArgumentList "/S /UPDATE /D=$folder" -Wait -PassThru
+          $upgrade = Start-Process (Resolve-Path dist/RdsShadow-1.2.2-setup.exe) -ArgumentList "/S /UPDATE /D=$folder" -Wait -PassThru
           if ($upgrade.ExitCode -or !(Test-Path $sentinel)) { throw 'Upgrade failed or removed shared data' }
           $held = [IO.File]::Open("$folder\RdsShadow.exe", 'Open', 'Read', 'Read')
           try {
-            $blocked = Start-Process (Resolve-Path dist/RdsShadow-1.2.1-setup.exe) -ArgumentList "/S /UPDATE /D=$folder" -Wait -PassThru
+            $blocked = Start-Process (Resolve-Path dist/RdsShadow-1.2.2-setup.exe) -ArgumentList "/S /UPDATE /D=$folder" -Wait -PassThru
             if ($blocked.ExitCode -eq 0) { throw 'Installer replaced in-use executable' }
           } finally { $held.Dispose() }
           $uninstall = Start-Process "$folder\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
@@ -80,7 +80,7 @@ jobs:
       - name: Portable installer mode
         shell: pwsh
         run: |
-          $portable = Start-Process (Resolve-Path dist/RdsShadow-1.2.1-setup.exe) -ArgumentList '/S /PORTABLE' -Wait -PassThru
+          $portable = Start-Process (Resolve-Path dist/RdsShadow-1.2.2-setup.exe) -ArgumentList '/S /PORTABLE' -Wait -PassThru
           if ($portable.ExitCode) { throw 'Portable extraction failed' }
           $folder = Join-Path (Resolve-Path dist) RdsShadow-portable
           if (!(Test-Path "$folder/portable.mode") -or !(Test-Path "$folder/RdsShadow.exe")) { throw 'Portable payload missing' }
@@ -88,10 +88,10 @@ jobs:
           if (Test-Path 'HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/RdsShadow') { throw 'Portable created uninstall registration' }
           Set-Content "$folder/preserve-test.txt" 'portable data'
           $sleeper = Start-Process powershell.exe -ArgumentList '-NoProfile -Command Start-Sleep 3' -PassThru
-          $upgrade = Start-Process (Resolve-Path dist/RdsShadow-1.2.1-setup.exe) -ArgumentList "/S /UPDATE /PORTABLE /WAITPID=$($sleeper.Id) /D=$folder" -Wait -PassThru
+          $upgrade = Start-Process (Resolve-Path dist/RdsShadow-1.2.2-setup.exe) -ArgumentList "/S /UPDATE /PORTABLE /WAITPID=$($sleeper.Id) /D=$folder" -Wait -PassThru
           if ($upgrade.ExitCode -or !(Test-Path "$folder/preserve-test.txt") -or !(Test-Path "$folder/portable.mode")) { throw 'Portable update lost location or data' }
           if (!$sleeper.HasExited) { throw 'Updater did not wait for parent' }
-          $wrong = Start-Process (Resolve-Path dist/RdsShadow-1.2.1-setup.exe) -ArgumentList "/S /UPDATE /D=$folder" -Wait -PassThru
+          $wrong = Start-Process (Resolve-Path dist/RdsShadow-1.2.2-setup.exe) -ArgumentList "/S /UPDATE /D=$folder" -Wait -PassThru
           if ($wrong.ExitCode -eq 0) { throw 'Update silently switched storage mode' }
       - name: Native confirmation and disabled-policy smoke
         shell: powershell
@@ -103,7 +103,7 @@ jobs:
           $settingsForm = [Activator]::CreateInstance($assembly.GetType('RdsShadow.SettingsForm'), [object[]]@($settings, "$env:TEMP/rds-ui-test.json"))
           try {
             $tabs = @($settingsForm.Controls | Where-Object { $_ -is [Windows.Forms.TabControl] })[0]
-            if ($tabs.TabPages.Count -ne 4 -or $tabs.SelectedTab.Text -ne ([regex]::Unescape('\u041f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u0438'))) { throw "Settings groups: count=$($tabs.TabPages.Count), index=$($tabs.SelectedIndex), title=$($tabs.SelectedTab.Text)" }
+            if ($tabs.TabPages.Count -ne 5 -or $tabs.SelectedTab.Text -ne ([regex]::Unescape('\u041f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u0438'))) { throw "Settings groups: count=$($tabs.TabPages.Count), index=$($tabs.SelectedIndex), title=$($tabs.SelectedTab.Text)" }
             $group = $tabs.TabPages[2].Controls[0]
             if ($group -isnot [Windows.Forms.GroupBox] -or $group.Text -notmatch ([regex]::Unescape('\u0422\u0435\u043d\u0435\u0432\u043e\u0439 \u0434\u043e\u0441\u0442\u0443\u043f'))) { throw 'Server controls not separated' }
           } finally { $settingsForm.Dispose() }
@@ -143,8 +143,14 @@ jobs:
           & "$bin/WindowsChecks.exe"
           if ($LASTEXITCODE) { throw 'Native table checks failed' }
           $folder = (Resolve-Path dist/RdsShadow-portable).Path
+          # Exercise the actual published 1.2.1 updater against this new installer.
+          $previous = Join-Path $env:RUNNER_TEMP 'rds-previous.zip'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          Invoke-WebRequest -UseBasicParsing 'https://github.com/adminitios/rdsshadow/releases/download/v1.2.1/RdsShadow-1.2.1-portable.zip' -OutFile $previous
+          if ((Get-FileHash $previous -Algorithm SHA256).Hash -ne '96c50504d175390cc875015330992e146d0c242aa9018a5219b209fd6c013b18') { throw 'Previous release checksum mismatch' }
+          Expand-Archive $previous -DestinationPath $folder -Force
           Copy-Item "$bin/WindowsChecks.exe" $folder
-          $installer = (Resolve-Path dist/RdsShadow-1.2.1-setup.exe).Path
+          $installer = (Resolve-Path dist/RdsShadow-1.2.2-setup.exe).Path
           $parent = Start-Process "$folder/WindowsChecks.exe" -ArgumentList "update `"$installer`"" -PassThru
           if (!$parent.WaitForExit(15000)) { Stop-Process -Id $parent.Id; throw 'Update launcher blocked while installer waited for its exit' }
           if ($parent.ExitCode) { throw 'Update parent failed' }
@@ -159,6 +165,7 @@ jobs:
             Start-Sleep -Milliseconds 500
           }
           try {
+            if ([Diagnostics.FileVersionInfo]::GetVersionInfo("$folder/RdsShadow.exe").FileVersion -ne '1.2.2.0') { throw 'Update did not replace previous version' }
             if ($restarted.Count -ne 1) { throw 'Updated application did not reopen once' }
             if ($restarted[0].SessionId -ne (Get-Process -Id $PID).SessionId) { throw 'Restart escaped administrator session' }
             if (!(Test-Path "$folder/preserve-test.txt")) { throw 'Update lost portable data' }
@@ -170,6 +177,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           path: |
-            dist/RdsShadow-1.2.1-setup.exe
+            dist/RdsShadow-1.2.2-setup.exe
             src/bin/Release/net472/RdsShadow.exe
             src/bin/Release/net472/RdsShadow.exe.config
+            src/bin/Release/net472/about-preview.png

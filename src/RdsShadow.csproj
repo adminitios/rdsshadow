@@ -11,13 +11,15 @@
     <ApplicationIcon>../assets/RdsShadow.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>1.2.1</Version>
+    <Version>1.2.2</Version>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <DebugType>none</DebugType>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
+    <EmbeddedResource Include="../assets/RdsShadow.png" LogicalName="RdsShadow.AppImage" />
+    <EmbeddedResource Include="../assets/ItiosLogo.png" LogicalName="RdsShadow.AuthorImage" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Drawing" />

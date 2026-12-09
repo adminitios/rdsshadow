@@ -15,6 +15,7 @@ namespace RdsShadow
 {
     internal static class UpdateClient
     {
+        public static string LastCheckStatus { get; set; } = "Проверка обновлений ещё не выполнялась.";
         public static Version Current => Assembly.GetExecutingAssembly().GetName().Version;
         private static async Task<byte[]> Get(string address, int limit, CancellationToken token)
         {
@@ -61,7 +62,11 @@ namespace RdsShadow
         {
             byte[] data = await Get("https://api.github.com/repos/adminitios/rdsshadow/releases?per_page=100", 4 * 1024 * 1024, token).ConfigureAwait(false);
             using (var stream = new MemoryStream(data))
-                return UpdateRules.Select((PublicRelease[])new DataContractJsonSerializer(typeof(PublicRelease[])).ReadObject(stream), Current, previews);
+            {
+                var candidate = UpdateRules.Select((PublicRelease[])new DataContractJsonSerializer(typeof(PublicRelease[])).ReadObject(stream), Current, previews);
+                LastCheckStatus = candidate == null ? "Новых выпусков в выбранном канале нет." : "Доступна версия " + candidate.Version + (candidate.Prerelease ? " (Pre-release)." : ".");
+                return candidate;
+            }
         }
         public static async Task<string> Download(UpdateCandidate candidate, CancellationToken token)
         {

@@ -122,7 +122,6 @@ namespace RdsShadow
         private Dictionary<string, bool?> accountStates = new Dictionary<string, bool?>();
         private DateTime lastUpdateCheck = DateTime.MinValue;
         private readonly CancellationTokenSource closing = new CancellationTokenSource();
-        private readonly Button updates = Ui.Button("Обновления", null);
 
         public MainForm(Settings value, string file)
         {
@@ -136,8 +135,6 @@ namespace RdsShadow
             toolbar.Controls.Add(Ui.Button("Подключиться", async (s, e) => await Connect()));
             toolbar.Controls.Add(Ui.Button("Обновить", async (s, e) => { await RefreshSessions(); await RefreshAccountStates(true); }));
             toolbar.Controls.Add(Ui.Button("Свойства", async (s, e) => await EditSettings()));
-            toolbar.Controls.Add(updates);
-            updates.Click += (s, e) => { if (!connecting) using (var dialog = new UpdateForm(settings.IncludePrereleases)) dialog.ShowDialog(this); };
             Ui.Column(grid, "Имя сотрудника", "Name", 180);
             Ui.Column(grid, "Учётная запись", "Account", 175);
             Ui.Column(grid, "Статус", "State", 130);
@@ -254,6 +251,12 @@ namespace RdsShadow
                     bool? disabled;
                     accountStates.TryGetValue(p.Sid, out disabled);
                     Ui.AccountStyle(row, disabled, s == null || s.State == 4);
+                    if (s?.IsCurrent == true && !SystemInformation.HighContrast)
+                    {
+                        Color background = SystemColors.Window, shade = SystemColors.GrayText;
+                        row.DefaultCellStyle.BackColor = Color.FromArgb((background.R * 94 + shade.R * 6) / 100,
+                            (background.G * 94 + shade.G * 6) / 100, (background.B * 94 + shade.B * 6) / 100);
+                    }
                     row.Cells[3].ToolTipText += " · " + state.Hint;
                 }
             }
@@ -270,10 +273,9 @@ namespace RdsShadow
             checkingUpdates = true; lastUpdateCheck = DateTime.UtcNow;
             try
             {
-                var candidate = await UpdateClient.Check(settings.IncludePrereleases, closing.Token);
-                if (!IsDisposed) updates.Text = candidate == null ? "Обновления" : "Обновление " + candidate.Version;
+                await UpdateClient.Check(settings.IncludePrereleases, closing.Token);
             }
-            catch (Exception) { if (!IsDisposed) updates.Text = "Проверить обновления"; }
+            catch (Exception) { UpdateClient.LastCheckStatus = "Автоматическая проверка не выполнена. Можно повторить её вручную."; }
             finally { checkingUpdates = false; }
         }
         private static string ActionLabel(SessionAction action)
@@ -407,7 +409,7 @@ namespace RdsShadow
             var tabs = new TabControl { Dock = DockStyle.Fill };
             var users = new TabPage("Пользователи"); var general = new TabPage("Общие");
             var server = new TabPage("Сервер"); var updatePage = new TabPage("Обновления");
-            tabs.TabPages.AddRange(new[] { users, general, server, updatePage });
+            tabs.TabPages.AddRange(new[] { users, general, server, updatePage, AboutPage.Create() });
             tabs.SelectedIndex = 0;
             users.Controls.Add(grid); users.Controls.Add(note); users.Controls.Add(toolbar);
             var generalGroup = new GroupBox { Text = "Обновление списка и статусы", Dock = DockStyle.Top, Height = 145, Padding = new Padding(12) };
@@ -426,11 +428,14 @@ namespace RdsShadow
             policyButtons.Controls.Add(Ui.Button("Включить с подтверждением", async (s, e) => await SetPolicy(1)));
             policyButtons.Controls.Add(Ui.Button("Выключить", async (s, e) => await SetPolicy(0)));
             policyPanel.Controls.Add(policyButtons); policyGroup.Controls.Add(policyPanel); server.Controls.Add(policyGroup);
-            var updateGroup = new GroupBox { Text = "Обновления с GitHub", Dock = DockStyle.Top, Height = 235, Padding = new Padding(14) };
+            var updateGroup = new GroupBox { Text = "Обновления с GitHub", Dock = DockStyle.Top, Height = 270, Padding = new Padding(14) };
             var updateFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
             updateFlow.Controls.Add(new Label { Text = "Версия " + UpdateClient.Current.ToString(3) + ". Проверка не требует GitHub-аккаунта.\nСкачивание и установка — только после подтверждения администратора.", AutoSize = true, Margin = new Padding(5, 8, 5, 14) });
+            var checkStatus = new Label { Text = UpdateClient.LastCheckStatus, AutoSize = true, Margin = new Padding(5, 2, 5, 10) };
+            updateFlow.Controls.Add(checkStatus);
+            updatePage.Enter += (s, e) => checkStatus.Text = UpdateClient.LastCheckStatus;
             updateFlow.Controls.Add(autoUpdates); updateFlow.Controls.Add(previews);
-            updateFlow.Controls.Add(Ui.Button("Проверить обновления", (s, e) => { using (var dialog = new UpdateForm(previews.Checked)) dialog.ShowDialog(this); }));
+            updateFlow.Controls.Add(Ui.Button("Проверить обновления", (s, e) => { using (var dialog = new UpdateForm(previews.Checked)) dialog.ShowDialog(this); checkStatus.Text = UpdateClient.LastCheckStatus; }));
             updateGroup.Controls.Add(updateFlow); updatePage.Controls.Add(updateGroup);
             Controls.Add(tabs); Controls.Add(bottom);
             FormClosing += (s, e) => { if (applyingPolicy) e.Cancel = true; };
