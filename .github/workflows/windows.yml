@@ -137,7 +137,8 @@ jobs:
         shell: powershell
         run: |
           $bin = (Resolve-Path src/bin/Release/net472).Path
-          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:exe /platform:x64 "/out:$bin/WindowsChecks.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Runtime.Serialization.dll "/r:$bin/RdsShadow.exe" tests/windows/WindowsChecks.cs
+          $checkSource = (Resolve-Path tests/windows/WindowsChecks.cs).Path
+          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:exe /platform:x64 "/out:$bin/WindowsChecks.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Runtime.Serialization.dll "/r:$bin/RdsShadow.exe" "$checkSource"
           if ($LASTEXITCODE) { throw 'Native checks compilation failed' }
           & "$bin/WindowsChecks.exe"
           if ($LASTEXITCODE) { throw 'Native table checks failed' }
