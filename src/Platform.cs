@@ -146,10 +146,13 @@ try {
     throw $failure
 }
 ".Replace("MODE_VALUE", mode.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                script = "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)\ntry {\n" + script
+                    + "\n} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }\n";
                 var start = new ProcessStartInfo {
                     FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"),
                     Arguments = "-NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script)),
-                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true,
+                    StandardErrorEncoding = Encoding.UTF8, StandardOutputEncoding = Encoding.UTF8
                 };
                 using (var process = Process.Start(start))
                 {

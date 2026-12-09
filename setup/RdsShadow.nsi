@@ -1,3 +1,4 @@
+﻿!cd "${__FILEDIR__}"
 Unicode true
 !include "MUI2.nsh"
 !include "nsDialogs.nsh"
