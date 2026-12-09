@@ -1,12 +1,11 @@
-﻿!cd "${__FILEDIR__}"
-Unicode true
+﻿Unicode true
 !include "MUI2.nsh"
 !include "nsDialogs.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
 !include "FileFunc.nsh"
 Name "RDS Shadow"
-OutFile "../dist/RdsShadow-1.1.0-setup.exe"
+OutFile "..\dist\RdsShadow-1.1.0-setup.exe"
 InstallDir "$PROGRAMFILES64\RdsShadow"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -107,10 +106,10 @@ Ready:
   SetOutPath "$INSTDIR"
   SetOverwrite on
   ClearErrors
-  File "../src/bin/Release/net472/RdsShadow.exe"
-  File "../src/bin/Release/net472/RdsShadow.exe.config"
-  File "../README.md"
-  File "../LICENSE"
+  File "..\src\bin\Release\net472\RdsShadow.exe"
+  File "..\src\bin\Release\net472\RdsShadow.exe.config"
+  File "..\README.md"
+  File "..\LICENSE"
   IfErrors InstallFailed 0
   ${If} $Portable == ${BST_CHECKED}
     FileOpen $0 "$INSTDIR\portable.mode" w

@@ -38,8 +38,10 @@ jobs:
           choco install nsis --version=3.11 -y --no-progress
           if ($LASTEXITCODE) { throw 'NSIS installation failed' }
           New-Item dist -ItemType Directory -Force | Out-Null
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /V3 setup/RdsShadow.nsi
+          Push-Location setup
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /V3 RdsShadow.nsi
           if ($LASTEXITCODE) { throw 'Installer build failed' }
+          Pop-Location
       - name: Install, check shared storage, uninstall
         shell: pwsh
         run: |
@@ -71,3 +73,13 @@ jobs:
           if (!(Test-Path "$folder/portable.mode") -or !(Test-Path "$folder/RdsShadow.exe")) { throw 'Portable payload missing' }
           if (Test-Path "$folder/installed.mode") { throw 'Portable mode marked as installed' }
           if (Test-Path 'HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/RdsShadow') { throw 'Portable created uninstall registration' }
+      - name: Save tested release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            dist/RdsShadow-1.1.0-setup.exe
+            src/bin/Release/net472/RdsShadow.exe
+            src/bin/Release/net472/RdsShadow.exe.config
