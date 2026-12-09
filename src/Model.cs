@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Diagnostics;
+using System.Threading;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 
@@ -19,12 +21,16 @@ namespace RdsShadow
     public sealed class Settings
     {
         [DataMember] public int Version { get; set; } = 1;
+        [DataMember] public int PollSeconds { get; set; } = 15;
+        [DataMember] public long Revision { get; set; }
+        [OnDeserializing] private void Defaults(StreamingContext context) { PollSeconds = 15; }
+        public static readonly int[] PollChoices = { 5, 10, 15, 30, 60 };
         [DataMember] public int IdleMinutes { get; set; } = 1;
         [DataMember] public List<Person> People { get; set; } = new List<Person>();
 
         public void Validate()
         {
-            if (Version != 1 || IdleMinutes < 1 || IdleMinutes > 240 || People == null)
+            if (Version != 1 || IdleMinutes < 1 || IdleMinutes > 240 || People == null || !PollChoices.Contains(PollSeconds) || Revision < 0)
                 throw new InvalidDataException("Неверный формат настроек или порог простоя.");
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var p in People)
@@ -36,7 +42,7 @@ namespace RdsShadow
         public static Settings Load(string path)
         {
             if (!File.Exists(path)) return new Settings();
-            using (var f = File.OpenRead(path))
+            using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
                 var s = (Settings)new DataContractJsonSerializer(typeof(Settings)).ReadObject(f);
                 if (s == null) throw new InvalidDataException("Пустые настройки.");
@@ -48,6 +54,13 @@ namespace RdsShadow
         public void Save(string path)
         {
             Validate();
+            using (AcquireLock(path + ".lock"))
+            {
+            var current = Load(path);
+            if (current.Revision != Revision)
+                throw new InvalidOperationException("Настройки изменены другим администратором. Закройте настройки, обновите список и откройте их заново.");
+            long previous = Revision;
+            Revision = checked(Revision + 1);
             var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
@@ -59,7 +72,43 @@ namespace RdsShadow
                 if (File.Exists(path)) File.Replace(temp, path, path + ".bak");
                 else File.Move(temp, path);
             }
+            catch { Revision = previous; throw; }
             finally { if (File.Exists(temp)) File.Delete(temp); }
+            }
+        }
+        private static FileStream AcquireLock(string path)
+        {
+            var clock = Stopwatch.StartNew();
+            while (true)
+            {
+                try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+                catch (IOException) { if (clock.ElapsedMilliseconds >= 5000) throw; Thread.Sleep(50); }
+            }
+        }
+    }
+
+    public static class ShadowMode
+    {
+        public static string Arguments(int sessionId, int? mode)
+        {
+            if (sessionId <= 0) throw new ArgumentOutOfRangeException(nameof(sessionId));
+            if (mode == 0) throw new InvalidOperationException("Теневой доступ выключен на сервере.");
+            if (mode.HasValue && (mode < 0 || mode > 4)) throw new InvalidOperationException("Неизвестный режим теневого доступа.");
+            return "/shadow:" + sessionId + (mode == 3 || mode == 4 ? "" : " /control")
+                + (mode == 2 || mode == 4 ? " /noConsentPrompt" : "");
+        }
+        public static string Describe(int? mode)
+        {
+            switch (mode)
+            {
+                case 0: return "Выключен";
+                case 1: return "Управление с подтверждением";
+                case 2: return "Управление без подтверждения";
+                case 3: return "Просмотр с подтверждением";
+                case 4: return "Просмотр без подтверждения";
+                case null: return "По настройкам Windows (запрос согласия)";
+                default: return "Неизвестный режим";
+            }
         }
     }
 

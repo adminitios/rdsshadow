@@ -1,24 +1,35 @@
-# Security and privacy
+# Безопасное использование RDS Shadow
 
-Use RDS Shadow only on systems and sessions you are authorized to administer.
-It runs elevated and invokes the system mstsc executable on explicit user action.
-Existing Windows permissions and RDS policies still apply; the application does
-not change them. The default command requests control without a consent prompt;
-whether this is permitted is determined by the server policy.
+Программа запускается с правами администратора. Ограничьте доступ к этим учётным
+записям; обычным пользователям не следует предоставлять запись в папку программы
+и общую базу. Установщик создаёт защищённый каталог, а общий каталог в ProgramData
+доступен администраторам и SYSTEM. Для portable ZIP выберите папку,
+в которую обычные пользователи не могут записывать файлы.
 
-Settings contain account names, SIDs and custom display names. They are personal
-data even though they contain no passwords. Keep the application folder writable
-only by its administrators. Do not upload RdsShadow.settings.json, its backups,
-logs, memory dumps or screenshots containing real users to public issues.
+База содержит имена, логины и SID сотрудников, но не пароли. Храните резервные
+копии с теми же ограничениями доступа, что и основной файл.
 
-The application has no telemetry, updater, embedded passwords or service keys.
-It reads the current Active Directory domain using the launching Windows identity;
-this may require network access to the domain controller. WTS data are local.
+Режим без подтверждения распространяется на сервер, а не только на одну копию
+программы. Если для вашей организации требуется согласие пользователя,
+выберите «Включить с подтверждением» и закрепите это в доменной политике.
 
-The final WTS identity check reduces session-ID reuse risk, but mstsc accepts only
-an ID, so a race between checking and launching remains. Builds are unsigned.
-Windows runtime acceptance is pending for the initial candidate.
+Перед изменением режима программа сохраняет предыдущие значения в
+`%ProgramData%\RdsShadow\policy-*.json`. Если применение завершилось ошибкой,
+она пытается вернуть прежние значения. При ошибке отката сообщение указывает
+файл резервной копии. В таком случае проверьте параметр Shadow в
+`HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services`
+и состояние штатного правила RemoteDesktop-Shadow-In-TCP.
+HadShadow=false означает, что раньше явный параметр отсутствовал; иначе Shadow
+содержит прежнее значение. FirewallEnabled содержит прежнее состояние правила.
+Восстанавливайте эти значения средствами администрирования Windows с учётом GPO.
 
-For a suspected vulnerability, use a private reporting channel offered by the
-repository hosting platform if available. If none exists, request a private
-contact without posting sensitive data or exploit details publicly.
+Программа не выключает брандмауэр, не меняет NLA, не перезапускает RDS и не завершает
+сеансы. Выключение shadow запрещает новые подключения, но не гарантирует завершение
+уже открытого управления.
+
+Перед запуском mstsc проверяются SID, ID и время входа в сеанс. Между проверкой
+и запуском остаётся небольшой риск смены сеанса: штатный mstsc принимает только ID.
+При ошибке обновления список блокируется для подключения.
+
+Телеметрии и автоматической отправки данных нет. Чтение AD использует текущую
+учётную запись Windows и может обращаться к контроллеру домена.

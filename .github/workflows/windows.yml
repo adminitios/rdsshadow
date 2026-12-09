@@ -1,0 +1,73 @@
+name: Windows validation
+on:
+  push:
+    branches: [main, feature/1.1-server-settings]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build and core tests
+        shell: pwsh
+        run: |
+          dotnet restore src/RdsShadow.csproj --locked-mode
+          if ($LASTEXITCODE) { throw 'Restore failed' }
+          dotnet build src/RdsShadow.csproj -c Release --no-restore
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          dotnet run --project tests/Tests.csproj -c Release
+          if ($LASTEXITCODE) { throw 'Tests failed' }
+      - name: Validate embedded PowerShell syntax
+        shell: pwsh
+        run: |
+          $source = Get-Content src/Platform.cs -Raw
+          $script = [regex]::Match($source, '(?s)string script = @"(.*?)"\.Replace').Groups[1].Value.Replace('MODE_VALUE','1')
+          if (!$script) { throw 'Embedded policy script not found' }
+          $tokens = $null; $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseInput($script, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count) { throw ($errors | Out-String) }
+      - name: Build installer
+        shell: pwsh
+        run: |
+          choco install nsis --version=3.11 -y --no-progress
+          if ($LASTEXITCODE) { throw 'NSIS installation failed' }
+          New-Item dist -ItemType Directory -Force | Out-Null
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /V3 setup/RdsShadow.nsi
+          if ($LASTEXITCODE) { throw 'Installer build failed' }
+      - name: Install, check shared storage, uninstall
+        shell: pwsh
+        run: |
+          $installer = Start-Process (Resolve-Path dist/RdsShadow-1.1.0-setup.exe) -ArgumentList '/S' -Wait -PassThru
+          if ($installer.ExitCode) { throw 'Installer failed' }
+          $folder = Join-Path $env:ProgramFiles RdsShadow
+          $data = Join-Path $env:ProgramData RdsShadow
+          if (!(Test-Path "$folder\installed.mode") -or !(Test-Path $data)) { throw 'Installation incomplete' }
+          $acl = Get-Acl $data
+          if (!$acl.AreAccessRulesProtected) { throw 'Shared directory inherits unsafe access' }
+          foreach ($rule in $acl.Access) {
+            $sid = $rule.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value
+            if ($sid -notin @('S-1-5-18','S-1-5-32-544')) { throw "Unexpected shared-data principal: $sid" }
+          }
+          $sentinel = Join-Path $data 'preserve-test.txt'
+          Set-Content $sentinel 'Preserve shared data on upgrade and uninstall'
+          $upgrade = Start-Process (Resolve-Path dist/RdsShadow-1.1.0-setup.exe) -ArgumentList '/S' -Wait -PassThru
+          if ($upgrade.ExitCode -or !(Test-Path $sentinel)) { throw 'Upgrade failed or removed shared data' }
+          $uninstall = Start-Process "$folder\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+          Start-Sleep 3
+          if (Test-Path "$folder\RdsShadow.exe") { throw 'Uninstall left application executable' }
+          if (!(Test-Path $sentinel)) { throw 'Uninstall removed shared data' }
+      - name: Portable installer mode
+        shell: pwsh
+        run: |
+          $portable = Start-Process (Resolve-Path dist/RdsShadow-1.1.0-setup.exe) -ArgumentList '/S /PORTABLE' -Wait -PassThru
+          if ($portable.ExitCode) { throw 'Portable extraction failed' }
+          $folder = Join-Path (Resolve-Path dist) RdsShadow-portable
+          if (!(Test-Path "$folder/portable.mode") -or !(Test-Path "$folder/RdsShadow.exe")) { throw 'Portable payload missing' }
+          if (Test-Path "$folder/installed.mode") { throw 'Portable mode marked as installed' }
+          if (Test-Path 'HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/RdsShadow') { throw 'Portable created uninstall registration' }

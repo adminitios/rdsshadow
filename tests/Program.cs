@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using RdsShadow;
 
 static class Tests
@@ -57,11 +59,28 @@ static class Tests
         fresh.Id = s.Id; fresh.Logon = null;
         Check(ShadowGuard.Check(s, fresh) != null, "Unknown session birth blocked");
 
+        Check(ShadowMode.Arguments(7, 1) == "/shadow:7 /control", "Consent mode never bypasses prompt");
+        Check(ShadowMode.Arguments(7, 2) == "/shadow:7 /control /noConsentPrompt", "Explicit no-consent mode");
+        Check(ShadowMode.Arguments(7, null) == "/shadow:7 /control", "Unconfigured policy requests consent");
+        Check(ShadowMode.Arguments(7, 3) == "/shadow:7", "View mode cannot take control");
+        Check(ShadowMode.Arguments(7, 4) == "/shadow:7 /noConsentPrompt", "View without consent stays view-only");
+        Throws(() => ShadowMode.Arguments(7, 0), "Disabled policy blocks launching");
+        Throws(() => ShadowMode.Arguments(7, 99), "Unknown policy fails closed");
+        Throws(() => ShadowMode.Arguments(-1, 2), "Invalid session ID rejected");
         string folder = Path.Combine(Path.GetTempPath(), "rds-shadow-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
         {
             string path = Path.Combine(folder, "settings.json");
+            File.WriteAllText(path, "{\"Version\":1,\"IdleMinutes\":1,\"People\":[]}");
+            Check(Settings.Load(path).PollSeconds == 15, "Version 1 settings gain default poll interval");
+            File.Delete(path);
+            foreach (int seconds in Settings.PollChoices)
+            {
+                var interval = new Settings { PollSeconds = seconds }; interval.Validate();
+                Check(interval.PollSeconds == seconds, "Supported polling interval " + seconds);
+            }
+            Throws(() => new Settings { PollSeconds = 12 }.Validate(), "Unsupported polling interval rejected");
             var settings = Settings.Load(path);
             Check(settings.People.Count == 0 && settings.IdleMinutes == 1, "Clean first launch");
             settings.People.Add(new Person { Sid = s.Sid, Account = "EXAMPLE\\user01", Name = "Тестовый пользователь" });
@@ -73,6 +92,28 @@ static class Tests
             Check(Settings.Load(path + ".bak").People[0].Name == "Тестовый пользователь", "Previous valid settings backed up");
             read.People.Clear(); read.Save(path);
             Check(Settings.Load(path).People.Count == 0, "Removing all mappings persisted");
+            var editorOne = Settings.Load(path);
+            var editorTwo = Settings.Load(path);
+            editorOne.PollSeconds = 30; editorOne.Save(path);
+            Throws(() => editorTwo.Save(path), "Stale editor cannot overwrite another administrator");
+            Check(Settings.Load(path).PollSeconds == 30, "Winning edit retained after conflict");
+            var afterConflict = Settings.Load(path);
+            afterConflict.PollSeconds = 60; afterConflict.Save(path);
+            Check(Settings.Load(path).PollSeconds == 60, "Lock released after conflict");
+            Check(afterConflict.Revision == Settings.Load(path).Revision, "Writer revision advances with persisted state");
+            var simultaneousOne = Settings.Load(path);
+            var simultaneousTwo = Settings.Load(path);
+            int accepted = 0, rejected = 0;
+            using (var barrier = new Barrier(2))
+            {
+                Action<Settings> write = edit => {
+                    barrier.SignalAndWait();
+                    try { edit.Save(path); Interlocked.Increment(ref accepted); }
+                    catch (InvalidOperationException) { Interlocked.Increment(ref rejected); }
+                };
+                Task.WaitAll(Task.Run(() => write(simultaneousOne)), Task.Run(() => write(simultaneousTwo)));
+            }
+            Check(accepted == 1 && rejected == 1, "Concurrent writers serialize and reject stale edit");
             File.WriteAllText(path, "broken");
             Throws(() => Settings.Load(path), "Corrupt settings rejected instead of silently overwritten");
             read.IdleMinutes = 0;
