@@ -135,7 +135,7 @@ namespace RdsShadow
         }
         private async Task RefreshSessions()
         {
-            if (refreshing || connecting || IsDisposed) return;
+            if (refreshing || connecting || IsDisposed || grid.ContextMenuStrip?.Visible == true) return;
             refreshing = true;
             try
             {
