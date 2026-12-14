@@ -48,6 +48,15 @@ static class WindowsChecks
                 }
                 return 0;
             }
+            return RunUiChecks();
+        }
+        catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int RunUiChecks()
+    {
+        try
+        {
             var people = new Settings();
             people.People.Add(new Person { Sid = "S-1-5-21-1-2-3-1001", Account = "EXAMPLE\\zeta", Name = "Alpha" });
             people.People.Add(new Person { Sid = "S-1-5-21-1-2-3-1002", Account = "EXAMPLE\\alpha", Name = "Zulu" });
