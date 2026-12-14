@@ -75,6 +75,13 @@ namespace RdsShadow
                 cell.ToolTipText = disabled == true ? "Учётная запись отключена" : disabled == false ? "Учётная запись включена" : "Статус учётной записи не получен";
             }
         }
+        public static Color SessionBackground(bool own, bool shadow)
+        {
+            if (SystemInformation.HighContrast || (!own && !shadow)) return Color.Empty;
+            Color background = SystemColors.Window, shade = shadow ? Color.FromArgb(180, 75, 85) : SystemColors.GrayText;
+            return Color.FromArgb((background.R * 82 + shade.R * 18) / 100,
+                (background.G * 82 + shade.G * 18) / 100, (background.B * 82 + shade.B * 18) / 100);
+        }
         public static long DurationMinutes(object value)
         {
             string[] parts = Convert.ToString(value).TrimStart('~').Split(':'); long hours, minutes;
@@ -114,6 +121,8 @@ namespace RdsShadow
         private readonly TextBox search = new TextBox { Width = 260, Margin = new Padding(8, 10, 8, 4) };
         private readonly Label status = new Label { Dock = DockStyle.Bottom, Height = 30, Padding = new Padding(10, 6, 10, 4), AutoEllipsis = true };
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 15000 };
+        private ShadowSnapshot shadows = new ShadowSnapshot("Статус shadow ещё не прочитан");
+        private string pendingAddedSid;
         private readonly StatusTracker tracker = new StatusTracker();
         private List<Session> sessions = new List<Session>();
         private bool refreshing, connecting, valid, checkingUpdates, readingAccounts;
@@ -175,7 +184,7 @@ namespace RdsShadow
             };
             grid.KeyDown += async (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await Connect(); } };
             timer.Tick += async (s, e) => { await RefreshSessions(); await AutoCheck(); };
-            Shown += async (s, e) => { await RefreshSessions(); if (!IsDisposed) timer.Start(); await AutoCheck(); };
+            Shown += async (s, e) => { await RefreshSessions(); if (!IsDisposed) { timer.Start(); } await AutoCheck(); };
             FormClosed += (s, e) => { closing.Cancel(); timer.Stop(); timer.Dispose(); menu.Dispose(); };
             FormClosing += (s, e) => { if (connecting) e.Cancel = true; };
         }
@@ -189,11 +198,13 @@ namespace RdsShadow
                 timer.Interval = settings.PollSeconds * 1000;
                 var fresh = await Task.Run(() => WindowsData.Sessions());
                 if (IsDisposed) return;
+                shadows = await Task.Run(() => ShadowClients.Read(fresh));
+                if (IsDisposed) return;
                 sessions = fresh; valid = true; grid.Enabled = true;
                 Render();
                 _ = RefreshAccountStates();
                 status.ForeColor = SystemColors.ControlText;
-                status.Text = "Обновлено " + DateTime.Now.ToString("HH:mm:ss") + " · ~ по наблюдению программы";
+                status.Text = "Обновлено " + DateTime.Now.ToString("HH:mm:ss") + " · ~ по наблюдению программы" + (shadows.Limitation == null ? "" : " · shadow: неполные данные");
             }
             catch (Exception ex)
             {
@@ -245,26 +256,30 @@ namespace RdsShadow
                     string account = s?.Account ?? p.Account;
                     if (filter.Length > 0 && p.Name.IndexOf(filter, StringComparison.CurrentCultureIgnoreCase) < 0
                         && account.IndexOf(filter, StringComparison.CurrentCultureIgnoreCase) < 0) continue;
-                    int index = grid.Rows.Add(p.Name, account, state.Text + (s?.IsCurrent == true ? " · ваша" : ""),
+                    string shadowHint = shadows.Describe(s);
+                    bool shadow = shadowHint != null;
+                    int index = grid.Rows.Add(p.Name, account, state.Text + (s?.IsCurrent == true ? " · ваша" : "") + (shadow ? " · shadow" : ""),
                         state.Duration, s == null ? (object)null : s.Id, s?.Station ?? "—");
                     var row = grid.Rows[index]; row.Tag = s; row.Cells[0].Tag = key;
                     bool? disabled;
                     accountStates.TryGetValue(p.Sid, out disabled);
                     Ui.AccountStyle(row, disabled, s == null || s.State == 4);
-                    if (s?.IsCurrent == true && !SystemInformation.HighContrast)
-                    {
-                        Color background = SystemColors.Window, shade = SystemColors.GrayText;
-                        row.DefaultCellStyle.BackColor = Color.FromArgb((background.R * 94 + shade.R * 6) / 100,
-                            (background.G * 94 + shade.G * 6) / 100, (background.B * 94 + shade.B * 6) / 100);
-                    }
+                    row.DefaultCellStyle.BackColor = Ui.SessionBackground(s?.IsCurrent == true, shadow);
+                    row.Cells[1].Tag = p.Sid;
+                    foreach (DataGridViewCell cell in row.Cells)
+                        cell.ToolTipText += "\n" + (shadowHint ?? shadows.Limitation ?? "Shadow-подключений по журналу сервера нет");
                     row.Cells[3].ToolTipText += " · " + state.Hint;
                 }
             }
             tracker.Retain(keys);
             if (sortColumn != null) grid.Sort(sortColumn, sortDirection);
+            DataGridViewRow chosen = null;
             foreach (DataGridViewRow row in grid.Rows)
-                if ((row.Cells[0].Tag as string) == selectedKey) { grid.CurrentCell = row.Cells[0]; break; }
-            if (scroll >= 0 && scroll < grid.Rows.Count) grid.FirstDisplayedScrollingRowIndex = scroll;
+                if (pendingAddedSid != null ? (row.Cells[1].Tag as string) == pendingAddedSid : (row.Cells[0].Tag as string) == selectedKey) { chosen = row; break; }
+            if (chosen != null) { grid.CurrentCell = chosen.Cells[0]; chosen.Selected = true; }
+            else if (selectedKey != null) { grid.ClearSelection(); grid.CurrentCell = null; }
+            if (pendingAddedSid != null && chosen != null) { grid.FirstDisplayedScrollingRowIndex = chosen.Index; pendingAddedSid = null; }
+            else if (scroll >= 0 && scroll < grid.Rows.Count) grid.FirstDisplayedScrollingRowIndex = scroll;
         }
 
         private async Task AutoCheck()
@@ -341,6 +356,12 @@ namespace RdsShadow
             }
             finally { connecting = false; if (!IsDisposed) await RefreshSessions(); }
         }
+        private void ApplySavedSettings(Settings value, string addedSid)
+        {
+            settings = value; pendingAddedSid = addedSid;
+            if (addedSid != null) search.Clear();
+            Render();
+        }
         private async Task EditSettings()
         {
             if (connecting || refreshing) return;
@@ -348,7 +369,7 @@ namespace RdsShadow
             try
             {
                 using (var dialog = new SettingsForm(Settings.Load(path), path))
-                    if (dialog.ShowDialog(this) == DialogResult.OK) settings = dialog.Result;
+                    if (dialog.ShowDialog(this) == DialogResult.OK) ApplySavedSettings(dialog.Result, dialog.AddedSid);
                 await RefreshSessions();
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
@@ -373,10 +394,12 @@ namespace RdsShadow
         private bool loading;
         private readonly Button save;
         public Settings Result { get; private set; }
+        public string AddedSid { get; private set; }
+        private readonly AddedPeopleTracker addedPeople;
 
         public SettingsForm(Settings settings, string file)
         {
-            original = settings; path = file;
+            original = settings; path = file; addedPeople = new AddedPeopleTracker(settings.People);
             Text = "Настройки RDS Shadow";
             Size = new Size(1180, 760); MinimumSize = new Size(1060, 620); StartPosition = FormStartPosition.CenterParent;
             idle.Value = settings.IdleMinutes;
@@ -394,6 +417,11 @@ namespace RdsShadow
             grid.Columns["Name"].DefaultCellStyle.BackColor = SystemColors.Info;
             grid.Columns["Name"].DefaultCellStyle.ForeColor = SystemColors.InfoText;
             grid.EditMode = DataGridViewEditMode.EditOnEnter;
+            grid.CellValueChanged += (s, e) => {
+                if (e.RowIndex < 0 || e.ColumnIndex != grid.Columns["Name"].Index) return;
+                var account = grid.Rows[e.RowIndex].DataBoundItem as AccountRow;
+                if (account != null) addedPeople.Record(account.Sid, Convert.ToString(grid.Rows[e.RowIndex].Cells["Name"].Value));
+            };
             grid.DataBindingComplete += (s, e) => {
                 foreach (DataGridViewRow row in grid.Rows) Ui.AccountStyle(row, (row.DataBoundItem as AccountRow)?.Disabled);
             };
@@ -404,7 +432,7 @@ namespace RdsShadow
             toolbar.Controls.Add(Ui.Button("Взять имя из каталога", (s, e) => {
                 grid.EndEdit();
                 var r = grid.CurrentRow?.DataBoundItem as AccountRow;
-                if (r != null) { r.Name = r.DirectoryName; grid.Refresh(); }
+                if (r != null) { r.Name = r.DirectoryName; addedPeople.Record(r.Sid, r.Name); grid.Refresh(); }
             }));
             var tabs = new TabControl { Dock = DockStyle.Fill };
             var users = new TabPage("Пользователи"); var general = new TabPage("Общие");
@@ -505,7 +533,7 @@ namespace RdsShadow
             if (loading) return;
             try
             {
-                var draft = Draft(); draft.Save(path); Result = draft;
+                var draft = Draft(); draft.Save(path); Result = draft; AddedSid = addedPeople.Last(draft.People);
                 DialogResult = DialogResult.OK; Close();
             }
             catch (Exception ex)

@@ -15,7 +15,7 @@ static class WindowsChecks
     static readonly BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     static object Field(object target, string name) { return target.GetType().GetField(name, Private).GetValue(target); }
     static void Set(object target, string name, object value) { target.GetType().GetField(name, Private).SetValue(target, value); }
-    static object Call(object target, string name) { return target.GetType().GetMethod(name, Private).Invoke(target, null); }
+    static object Call(object target, string name, params object[] args) { return target.GetType().GetMethod(name, Private).Invoke(target, args); }
     static void Check(bool value, string name) { if (!value) throw new Exception(name); Console.WriteLine("PASS " + name); }
     static Form Form(string type, Settings settings)
     {
@@ -51,6 +51,8 @@ static class WindowsChecks
             var people = new Settings();
             people.People.Add(new Person { Sid = "S-1-5-21-1-2-3-1001", Account = "EXAMPLE\\zeta", Name = "Alpha" });
             people.People.Add(new Person { Sid = "S-1-5-21-1-2-3-1002", Account = "EXAMPLE\\alpha", Name = "Zulu" });
+            var serverSnapshot = App.GetType("RdsShadow.ShadowClients").GetMethod("Read").Invoke(null, new object[] { new List<Session>() });
+            Check(serverSnapshot is ShadowSnapshot, "Native server event reader returns a snapshot without changing log configuration");
             using (var form = Form("MainForm", people))
             {
                 var grid = (DataGridView)Field(form, "grid");
@@ -63,7 +65,7 @@ static class WindowsChecks
                 Call(form, "Render");
                 Check(Descendants(form).OfType<Button>().Count() == 3, "Main toolbar contains only connect, refresh and settings");
                 var ownRow = grid.Rows.Cast<DataGridViewRow>().Single(r => ((Session)r.Tag).IsCurrent);
-                Check(SystemInformation.HighContrast || !ownRow.DefaultCellStyle.BackColor.IsEmpty && Math.Abs(ownRow.DefaultCellStyle.BackColor.R - SystemColors.Window.R) <= 20, "Own session has subtle background");
+                Check(SystemInformation.HighContrast || !ownRow.DefaultCellStyle.BackColor.IsEmpty && Math.Abs(ownRow.DefaultCellStyle.BackColor.R - SystemColors.Window.R) <= 40 && Math.Abs(ownRow.DefaultCellStyle.BackColor.R - SystemColors.Window.R) >= 10, "Own session has visible muted background");
                 Check(grid.Rows.Cast<DataGridViewRow>().Single(r => !((Session)r.Tag).IsCurrent).DefaultCellStyle.BackColor.IsEmpty, "Other sessions retain normal background");
                 foreach (DataGridViewColumn column in grid.Columns) Check(column.SortMode == DataGridViewColumnSortMode.Automatic, "Main header sortable: " + column.Name);
                 grid.Sort(grid.Columns["Id"], ListSortDirection.Ascending);
@@ -80,8 +82,42 @@ static class WindowsChecks
                 var muted = grid.Rows[0].Cells[0].InheritedStyle.ForeColor;
                 Check(SystemInformation.HighContrast || muted.R > muted.G && muted != Color.Red, "Disabled main row has muted red text");
                 Check(grid.Rows[0].Cells["Account"].InheritedStyle.ForeColor == muted, "Entire disabled row styled");
+                var target = grid.Rows.Cast<DataGridViewRow>().Single(r => ((Session)r.Tag).Id == 10);
+                var session = (Session)target.Tag;
+                Set(form, "shadows", ShadowSnapshot.FromEvents(new[] {
+                    new ShadowEvent { Id = 20506, SessionId = 10, Time = now, Admin = "EXAMPLE\\admin2", Computer = "SUPPORT-PC" }
+                }, new[] { session }, true));
+                Call(form, "Render");
+                target = grid.Rows.Cast<DataGridViewRow>().Single(r => ((Session)r.Tag).Id == 10);
+                var tint = target.DefaultCellStyle.BackColor;
+                Check(SystemInformation.HighContrast || tint.R > tint.G && tint.G > 180, "Server shadow connection has muted red row background");
+                Check(target.Cells[0].ToolTipText.Contains("admin2"), "Other administrator identified in tooltip");
+                grid.ClearSelection(); grid.CurrentCell = null;
+                using (var shot = new Bitmap(grid.Width, grid.Height))
+                {
+                    grid.DrawToBitmap(shot, new Rectangle(Point.Empty, shot.Size));
+                    shot.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "rows-preview.png"));
+                }
+                var birth = session.Logon; session.Logon = birth.Value.AddSeconds(1);
+                Call(form, "Render");
+                Check(grid.Rows.Cast<DataGridViewRow>().Single(r => ((Session)r.Tag).Id == 10).DefaultCellStyle.BackColor.IsEmpty, "Recycled session never inherits shadow highlight");
+                session.Logon = birth;
+                Set(form, "shadows", new ShadowSnapshot("Unavailable")); Call(form, "Render");
+                Check(grid.Rows.Cast<DataGridViewRow>().Single(r => ((Session)r.Tag).Id == 10).DefaultCellStyle.BackColor.IsEmpty, "Unavailable log removes stale red background");
                 Set(form, "accountStates", new Dictionary<string, bool?>()); Call(form, "Render");
                 Check(grid.Rows[0].Cells[0].InheritedStyle.ForeColor == SystemColors.WindowText, "Unknown account state does not retain disabled colour");
+            }
+            using (var form = Form("MainForm", people))
+            {
+                var grid = (DataGridView)Field(form, "grid"); var search = (TextBox)Field(form, "search");
+                search.Text = "no-match";
+                Call(form, "ApplySavedSettings", people, people.People[1].Sid);
+                Check(search.Text == "" && (string)grid.CurrentRow.Cells[1].Tag == people.People[1].Sid, "Last addition selected even offline and hidden by previous filter");
+                Call(form, "Render");
+                Check((string)grid.CurrentRow.Cells[1].Tag == people.People[1].Sid, "Added selection survives polling");
+                var reduced = new Settings(); reduced.People.Add(people.People[0]);
+                Call(form, "ApplySavedSettings", reduced, null);
+                Check(grid.CurrentRow == null && grid.SelectedRows.Count == 0, "Removal does not jump to another user");
             }
             using (var form = Form("SettingsForm", people))
             {
@@ -111,6 +147,29 @@ static class WindowsChecks
                 var draft = (Settings)Call(form, "Draft");
                 Check(draft.People.Single(p => p.Sid == people.People[0].Sid).Name == "Edited", "Sorted edits preserve SID mapping");
             }
+            string editFolder = Path.Combine(Path.GetTempPath(), "rds-save-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(editFolder);
+            try
+            {
+                var initial = new Settings(); initial.People.Add(people.People[0]);
+                string file = Path.Combine(editFolder, "settings.json"); initial.Save(file);
+                using (var form = (Form)Activator.CreateInstance(App.GetType("RdsShadow.SettingsForm"), new object[] { initial, file }))
+                {
+                    var grid = (DataGridView)Field(form, "grid"); grid.BindingContext = new BindingContext();
+                    var accounts = new List<AccountRow> {
+                        new AccountRow { Sid = people.People[0].Sid, Account = "Existing", Name = "Existing" },
+                        new AccountRow { Sid = people.People[1].Sid, Account = "New-B" },
+                        new AccountRow { Sid = "S-1-5-21-1-2-3-1003", Account = "New-A" }
+                    };
+                    Set(form, "rows", accounts); Call(form, "Bind");
+                    grid.Rows[1].Cells["Name"].Value = "First"; grid.EndEdit();
+                    grid.Rows[2].Cells["Name"].Value = "Last"; grid.EndEdit();
+                    grid.Sort(grid.Columns["Account"], ListSortDirection.Descending);
+                    Call(form, "Save");
+                    Check((string)form.GetType().GetProperty("AddedSid").GetValue(form) == accounts[2].Sid, "Save returns last added SID after sorting");
+                    Check(Settings.Load(file).People.Count == 3, "Save retains all name mappings");
+                }
+            }
+            finally { Directory.Delete(editFolder, true); }
             using (var preview = new Form { ClientSize = new Size(1100, 620) })
             {
                 var tabs = new TabControl { Dock = DockStyle.Fill };

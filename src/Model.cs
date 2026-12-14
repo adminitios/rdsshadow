@@ -196,4 +196,22 @@ namespace RdsShadow
             return null;
         }
     }
+    public sealed class AddedPeopleTracker
+    {
+        private readonly HashSet<string> original;
+        private readonly List<string> additions = new List<string>();
+        public AddedPeopleTracker(IEnumerable<Person> people) { original = new HashSet<string>(people.Select(p => p.Sid), StringComparer.OrdinalIgnoreCase); }
+        public void Record(string sid, string name)
+        {
+            if (string.IsNullOrEmpty(sid) || original.Contains(sid)) return;
+            if (string.IsNullOrWhiteSpace(name)) additions.Remove(sid);
+            else if (!additions.Contains(sid)) additions.Add(sid);
+        }
+        public string Last(IEnumerable<Person> saved)
+        {
+            var present = new HashSet<string>(saved.Select(p => p.Sid), StringComparer.OrdinalIgnoreCase);
+            return additions.LastOrDefault(sid => present.Contains(sid));
+        }
+    }
+
 }

@@ -117,6 +117,23 @@ static class Tests
         foreach (string address in new[] { "http://github.com/x", "https://github.com.evil.example/x", "https://user@github.com/x", "https://github.com:444/x", "https://example.com/x" })
             Check(!UpdateRules.AllowedDownloadRedirect(new Uri(address)), "Unsafe redirect blocked");
         Check(UpdateRules.AllowedDownloadRedirect(new Uri("https://release-assets.githubusercontent.com/file")), "GitHub release CDN allowed");
+        var existingPerson = new Person { Sid = "S-1-5-21-1-2-3-2001", Name = "Existing" };
+        var addedA = new Person { Sid = "S-1-5-21-1-2-3-2002", Name = "First" };
+        var addedB = new Person { Sid = "S-1-5-21-1-2-3-2003", Name = "Second" };
+        var additions = new AddedPeopleTracker(new[] { existingPerson });
+        additions.Record(existingPerson.Sid, "Renamed");
+        Check(additions.Last(new[] { existingPerson }) == null, "Rename does not select a new person");
+        additions.Record(addedA.Sid, addedA.Name); additions.Record(addedB.Sid, addedB.Name);
+        Check(additions.Last(new[] { addedB, existingPerson, addedA }) == addedB.Sid, "Last addition follows edit order, not sorting");
+        additions.Record(addedA.Sid, "Edited again");
+        Check(additions.Last(new[] { addedA, addedB }) == addedB.Sid, "Renaming an addition does not reorder additions");
+        additions.Record(addedB.Sid, " ");
+        Check(additions.Last(new[] { addedA }) == addedA.Sid, "Removed addition falls back to remaining new person");
+        additions.Record(addedA.Sid, "");
+        Check(additions.Last(new Person[0]) == null, "Deletion-only result has no added selection");
+        additions.Record(addedB.Sid, "Again");
+        Check(additions.Last(new[] { addedB }) == addedB.Sid, "Re-added person is selected");
+        Check(additions.Last(new Person[0]) == null, "Unsaved addition never selected");
         string folder = Path.Combine(Path.GetTempPath(), "rds-shadow-tests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
@@ -180,6 +197,27 @@ static class Tests
             Throws(() => read.Validate(), "Duplicate SID rejected");
         }
         finally { Directory.Delete(folder, true); }
+        var shadowNow = DateTime.UtcNow;
+        var shadowSession = new Session { Id = 42, Sid = "S-1-5-21-1-2-3-42", State = 0, Logon = shadowNow.AddHours(-1) };
+        var shadowA = new ShadowEvent { Id = 20506, SessionId = 42, Time = shadowNow, Admin = "admin-a", Computer = "PC-A" };
+        var shadowB = new ShadowEvent { Id = 20503, SessionId = 42, Time = shadowNow, Admin = "admin-b", Computer = "PC-B" };
+        var stopA = new ShadowEvent { Id = 20507, SessionId = 42, Time = shadowNow, Admin = "admin-a", Computer = "PC-A" };
+        var shadow = ShadowSnapshot.FromEvents(new[] { shadowB, shadowA }, new[] { shadowSession }, true);
+        Check(shadow.Describe(shadowSession).Contains("admin-a") && shadow.Describe(shadowSession).Contains("admin-b"), "Multiple administrators from different computers detected");
+        shadow = ShadowSnapshot.FromEvents(new[] { stopA, shadowB, shadowA }, new[] { shadowSession }, true);
+        Check(!shadow.Describe(shadowSession).Contains("admin-a") && shadow.Describe(shadowSession).Contains("admin-b"), "Stopping one administrator preserves another connection");
+        shadow = ShadowSnapshot.FromEvents(new[] { stopA, shadowA }, new[] { shadowSession }, true);
+        Check(shadow.Describe(shadowSession) == null, "Stopped connection not highlighted");
+        shadow = ShadowSnapshot.FromEvents(new[] { shadowA, stopA }, new[] { shadowSession }, true);
+        Check(shadow.Describe(shadowSession) != null, "Reconnect with identical timestamp respects record order");
+        shadowSession.Logon = shadowNow.AddSeconds(1);
+        Check(shadow.Describe(shadowSession) == null && ShadowSnapshot.FromEvents(new[] { shadowA }, new[] { shadowSession }, true).Describe(shadowSession) == null, "Reused ID does not inherit historic shadow");
+        shadowSession.Logon = shadowNow.AddHours(-1);
+        shadowA.Id = 20510;
+        Check(ShadowSnapshot.FromEvents(new[] { shadowA }, new[] { shadowSession }, true).Describe(shadowSession) == null, "Permission granted is not an established connection or pending consent");
+        Check(ShadowSnapshot.FromEvents(new ShadowEvent[0], new[] { shadowSession }, false).Limitation != null, "Incomplete history explicitly unknown");
+        shadowSession.State = 4;
+        Check(shadow.Describe(shadowSession) == null, "Disconnected session loses shadow highlight");
         Console.WriteLine(checks + " checks passed.");
         return 0;
     }
