@@ -110,6 +110,7 @@ static class WindowsChecks
             using (var message = (Form)Activator.CreateInstance(App.GetType("RdsShadow.MessageForm"), new object[] { targets, L.T("Всем именованным пользователям") }))
             {
                 message.Show(); Application.DoEvents();
+                Check(((TextBox)Field(message, "message")).Focused, "Message opens ready for typing: " + code);
                 Check(((NumericUpDown)Field(message, "timeout")).Value == 60, "Message timeout defaults to 60 seconds: " + code);
                 Check(!((CheckBox)Field(message, "wait")).Checked, "Message acknowledgement is optional: " + code);
                 Check(Descendants(message).OfType<TextBox>().Any(t => t.ReadOnly && t.Text.Contains("EXAMPLE\\test-user")), "Message shows actual recipients: " + code);

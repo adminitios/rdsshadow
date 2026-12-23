@@ -27,7 +27,7 @@ namespace RdsShadow
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            var summary = new TextBox { ReadOnly = true, Multiline = true, Height = 75, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical,
+            var summary = new TextBox { TabStop = false, ReadOnly = true, Multiline = true, Height = 75, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical,
                 Text = scope + " · " + L.T("Сеансов: ") + recipients.Count + Environment.NewLine + string.Join(", ", recipients.Select(s => s.Account + " [" + s.Id + "]")) };
             var options = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(0, 8, 0, 8) };
             options.Controls.Add(new Label { Text = L.T("Время показа, сек."), AutoSize = true, Margin = new Padding(3, 5, 6, 0) }); options.Controls.Add(timeout); options.Controls.Add(wait);
@@ -37,6 +37,7 @@ namespace RdsShadow
             send = Ui.Button(L.T("Отправить"), async (s, e) => await Send());
             send.Enabled = targets.Count > 0; buttons.Controls.Add(close); buttons.Controls.Add(send);
             layout.Controls.Add(summary, 0, 0); layout.Controls.Add(message, 0, 1); layout.Controls.Add(options, 0, 2); layout.Controls.Add(results, 0, 3); layout.Controls.Add(buttons, 0, 4); Controls.Add(layout);
+            Shown += (s, e) => message.Focus();
             FormClosing += (s, e) => cancellation.Cancel();
             async Task Send()
             {
