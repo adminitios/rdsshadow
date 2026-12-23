@@ -18,7 +18,7 @@ namespace RdsShadow
         {
             for (var d = new DirectoryInfo(Path.GetFullPath(folder)); d != null; d = d.Parent)
                 if (d.Exists && (d.Attributes & FileAttributes.ReparsePoint) != 0)
-                    throw new IOException("Каталог не должен быть ссылкой: " + d.FullName);
+                    throw new IOException(L.T("Каталог не должен быть ссылкой: ") + d.FullName);
             var acl = new DirectorySecurity();
             acl.SetAccessRuleProtection(true, false);
             var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
@@ -66,23 +66,23 @@ namespace RdsShadow
         private readonly Button ok = new Button { Enabled = false, AutoSize = true };
         public ConfirmPolicyForm(string description)
         {
-            Text = "Изменение параметров сервера";
-            ClientSize = new System.Drawing.Size(620, 250); FormBorderStyle = FormBorderStyle.FixedDialog;
+            Text = L.T("Изменение параметров сервера");
+            ClientSize = new System.Drawing.Size(740, 330); FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterParent;
             var text = new Label { Dock = DockStyle.Fill, Padding = new Padding(18), Text =
-                "Вы уверены, что хотите установить режим «" + description + "»?\n\n"
-                + "Изменение действует на весь сервер и всех администраторов. При включении будет разрешено штатное правило брандмауэра для Shadow.\n\n"
-                + "Без подтверждения пользователь не получает запрос согласия. Доменная политика может переопределить локальный режим. Предыдущие параметры сохраняются для восстановления." };
+                L.T("Вы уверены, что хотите установить режим: ") + description + "?\n\n"
+                + L.T("Изменение действует на весь сервер и всех администраторов. При включении будет разрешено штатное правило брандмауэра для Shadow.\n\n")
+                + L.T("Без подтверждения пользователь не получает запрос согласия. Доменная политика может переопределить локальный режим. Предыдущие параметры сохраняются для восстановления.") };
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, FlowDirection = FlowDirection.RightToLeft };
-            var cancel = new Button { Text = "Отмена", AutoSize = true, DialogResult = DialogResult.Cancel };
-            ok.Text = "ОК (5)";
+            var cancel = new Button { Text = L.T("Отмена"), AutoSize = true, DialogResult = DialogResult.Cancel };
+            ok.Text = L.T("ОК (5)");
             ok.Click += (s, e) => { if (clock.Elapsed.TotalSeconds >= 5) { DialogResult = DialogResult.OK; Close(); } };
             buttons.Controls.Add(cancel); buttons.Controls.Add(ok); Controls.Add(text); Controls.Add(buttons);
             CancelButton = cancel;
             // No default accept button: Enter cannot accidentally confirm when the countdown ends.
             timer.Tick += (s, e) => {
                 int left = Math.Max(0, 5 - (int)clock.Elapsed.TotalSeconds);
-                ok.Text = left == 0 ? "ОК" : "ОК (" + left + ")";
+                ok.Text = left == 0 ? L.T("ОК") : L.T("ОК (") + left + ")";
                 ok.Enabled = left == 0;
                 if (left == 0) timer.Stop();
             };
@@ -100,7 +100,7 @@ namespace RdsShadow
             {
                 object value = key?.GetValue("Shadow");
                 if (value == null) return null;
-                if (!(value is int)) throw new InvalidOperationException("Параметр Shadow имеет неизвестный формат.");
+                if (!(value is int)) throw new InvalidOperationException(L.T("Параметр Shadow имеет неизвестный формат."));
                 return (int)value;
             }
         }
@@ -164,9 +164,9 @@ try {
                     Task<string> output = process.StandardOutput.ReadToEndAsync();
                     await Task.Run(() => process.WaitForExit());
                     string error = await errors; await output;
-                    if (process.ExitCode != 0) throw new InvalidOperationException("Параметры не применены. " + error);
+                    if (process.ExitCode != 0) throw new InvalidOperationException(L.T("Параметры не применены. ") + error);
                 }
-                if (Read() != mode) throw new InvalidOperationException("Режим изменён внешней политикой. Проверьте GPO.");
+                if (Read() != mode) throw new InvalidOperationException(L.T("Режим изменён внешней политикой. Проверьте GPO."));
             }
         }
     }

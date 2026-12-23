@@ -6,6 +6,9 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using RdsShadow;
 
@@ -24,6 +27,97 @@ static class WindowsChecks
     static IEnumerable<Control> Descendants(Control root)
     {
         foreach (Control child in root.Controls) { yield return child; foreach (var nested in Descendants(child)) yield return nested; }
+    }
+    delegate bool WindowVisitor(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumThreadWindows(uint id, WindowVisitor visitor, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr window, WindowVisitor visitor, IntPtr data);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder value, int size);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wparam, string value);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, int message, IntPtr wparam, IntPtr lparam);
+    static void CheckCredentialCancel()
+    {
+        using (var owner = new Form())
+        using (var timer = new Timer { Interval = 100 })
+        {
+            bool passwordSeen = false; int ticks = 0;
+            owner.Show();
+            uint thread = GetCurrentThreadId();
+            timer.Tick += (s, e) => {
+                ticks++;
+                EnumThreadWindows(thread, delegate(IntPtr dialog, IntPtr ignored) {
+                    if (dialog == owner.Handle) return true;
+                    bool found = false;
+                    EnumChildWindows(dialog, delegate(IntPtr child, IntPtr unused) {
+                        var name = new StringBuilder(128); GetClassName(child, name, name.Capacity);
+                        if (name.ToString() == "Edit" && (GetWindowLong(child, -16) & 0x20) != 0)
+                        {
+                            found = true; passwordSeen = true;
+                            // Synthetic test input, then Cancel: no session action may be attempted.
+                            SendMessage(child, 0x000C, IntPtr.Zero, "synthetic-test-input");
+                        }
+                        return true;
+                    }, IntPtr.Zero);
+                    if (found || ticks > 60) PostMessage(dialog, 0x0111, new IntPtr(2), IntPtr.Zero);
+                    return true;
+                }, IntPtr.Zero);
+            };
+            timer.Start();
+            var task = (Task)App.GetType("RdsShadow.SessionOperations").GetMethod("Takeover").Invoke(null, new object[] {
+                owner, new Session { Id = -1, Sid = "synthetic", Account = "EXAMPLE\\test-user" }
+            });
+            while (!task.IsCompleted) { Application.DoEvents(); System.Threading.Thread.Sleep(10); }
+            task.GetAwaiter().GetResult(); timer.Stop(); owner.Close();
+            Check(passwordSeen, "Native credential dialog exposes password entry; Cancel exits without session action");
+        }
+    }
+    static void CheckLocalizedUi(Settings people)
+    {
+        foreach (string code in L.Codes)
+        {
+            L.Current = code;
+            App.GetType("RdsShadow.UpdateClient").GetProperty("LastCheckStatus").SetValue(null, L.T("Проверка обновлений ещё не выполнялась."));
+            using (var main = (Form)Activator.CreateInstance(App.GetType("RdsShadow.MainForm"), new object[] { people, "unused.json", false }))
+            {
+                main.Show(); Application.DoEvents();
+                var search = (TextBox)Field(main, "search"); search.Text = "no-match";
+                var clear = Descendants(main).OfType<Button>().Single(b => b.Text == "×"); clear.PerformClick();
+                Check(search.Text.Length == 0 && search.Focused, "Search clear returns focus: " + code);
+                var footer = (Control)Field(main, "status");
+                var blocks = Descendants(footer).OfType<Label>().ToArray();
+                var bounds = blocks.Select(b => b.Bounds).ToArray();
+                footer.GetType().GetMethod("Updated").Invoke(footer, new object[] { DateTime.Now, null });
+                Application.DoEvents();
+                Check(blocks.Select(b => b.Bounds).SequenceEqual(bounds), "Footer retains block geometry: " + code);
+                Check(Descendants(main).OfType<Button>().Where(b => b.Text != "×").All(b => b.Right <= b.Parent.ClientSize.Width), "Toolbar buttons visible: " + code);
+                using (var shot = new Bitmap(main.Width, main.Height)) { main.DrawToBitmap(shot, new Rectangle(Point.Empty, shot.Size)); shot.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "main-" + code + ".png")); }
+                main.Close();
+            }
+            using (var settings = (Form)Activator.CreateInstance(App.GetType("RdsShadow.SettingsForm"), new object[] { people, "unused.json", false }))
+            {
+                settings.Show(); Application.DoEvents();
+                Check(((ComboBox)Field(settings, "language")).Items.Count == 10, "Language selector includes ten languages: " + code);
+                var tabs = Descendants(settings).OfType<TabControl>().Single();
+                for (int page = 1; page < tabs.TabPages.Count; page++)
+                {
+                    tabs.SelectedIndex = page; Application.DoEvents();
+                    using (var shot = new Bitmap(settings.Width, settings.Height)) { settings.DrawToBitmap(shot, new Rectangle(Point.Empty, shot.Size)); shot.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings-" + code + "-" + page + ".png")); }
+                }
+                settings.Close();
+            }
+            var targets = new List<Session> { new Session { Id = 42, Account = "EXAMPLE\\test-user", Sid = people.People[0].Sid, State = 0, Logon = DateTime.Now } };
+            using (var message = (Form)Activator.CreateInstance(App.GetType("RdsShadow.MessageForm"), new object[] { targets, L.T("Всем именованным пользователям") }))
+            {
+                message.Show(); Application.DoEvents();
+                Check(((NumericUpDown)Field(message, "timeout")).Value == 60, "Message timeout defaults to 60 seconds: " + code);
+                Check(!((CheckBox)Field(message, "wait")).Checked, "Message acknowledgement is optional: " + code);
+                Check(Descendants(message).OfType<TextBox>().Any(t => t.ReadOnly && t.Text.Contains("EXAMPLE\\test-user")), "Message shows actual recipients: " + code);
+                using (var shot = new Bitmap(message.Width, message.Height)) { message.DrawToBitmap(shot, new Rectangle(Point.Empty, shot.Size)); shot.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "message-" + code + ".png")); }
+                message.Close();
+            }
+        }
+        L.Current = "ru";
     }
     [STAThread]
     static int Main(string[] args)
@@ -72,7 +166,7 @@ static class WindowsChecks
                 });
                 Set(form, "accountStates", new Dictionary<string, bool?> { { people.People[0].Sid, true }, { people.People[1].Sid, false } });
                 Call(form, "Render");
-                Check(Descendants(form).OfType<Button>().Count() == 3, "Main toolbar contains only connect, refresh and settings");
+                Check(Descendants(form).OfType<Button>().Count() == 5, "Main toolbar contains connect, refresh, settings, notify and inline search clear");
                 var ownRow = grid.Rows.Cast<DataGridViewRow>().Single(r => ((Session)r.Tag).IsCurrent);
                 Check(SystemInformation.HighContrast || !ownRow.DefaultCellStyle.BackColor.IsEmpty && Math.Abs(ownRow.DefaultCellStyle.BackColor.R - SystemColors.Window.R) <= 40 && Math.Abs(ownRow.DefaultCellStyle.BackColor.R - SystemColors.Window.R) >= 10, "Own session has visible muted background");
                 Check(grid.Rows.Cast<DataGridViewRow>().Single(r => !((Session)r.Tag).IsCurrent).DefaultCellStyle.BackColor.IsEmpty, "Other sessions retain normal background");
@@ -197,6 +291,8 @@ static class WindowsChecks
                 }
                 preview.Close();
             }
+            CheckCredentialCancel();
+            CheckLocalizedUi(people);
             Console.WriteLine("Windows table checks passed."); return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }

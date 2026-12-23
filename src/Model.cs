@@ -33,12 +33,12 @@ namespace RdsShadow
         public void Validate()
         {
             if (Version != 1 || IdleMinutes < 1 || IdleMinutes > 240 || People == null || !PollChoices.Contains(PollSeconds) || Revision < 0)
-                throw new InvalidDataException("Неверный формат настроек или порог простоя.");
+                throw new InvalidDataException(L.T("Неверный формат настроек или порог простоя."));
             var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var p in People)
                 if (p == null || string.IsNullOrWhiteSpace(p.Sid) || !p.Sid.StartsWith("S-1-", StringComparison.Ordinal)
                     || string.IsNullOrWhiteSpace(p.Account) || string.IsNullOrWhiteSpace(p.Name) || !ids.Add(p.Sid))
-                    throw new InvalidDataException("Неверное или повторяющееся сопоставление пользователя.");
+                    throw new InvalidDataException(L.T("Неверное или повторяющееся сопоставление пользователя."));
         }
 
         public static Settings Load(string path)
@@ -47,7 +47,7 @@ namespace RdsShadow
             using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
                 var s = (Settings)new DataContractJsonSerializer(typeof(Settings)).ReadObject(f);
-                if (s == null) throw new InvalidDataException("Пустые настройки.");
+                if (s == null) throw new InvalidDataException(L.T("Пустые настройки."));
                 s.Validate();
                 return s;
             }
@@ -60,7 +60,7 @@ namespace RdsShadow
             {
             var current = Load(path);
             if (current.Revision != Revision)
-                throw new InvalidOperationException("Настройки изменены другим администратором. Закройте настройки, обновите список и откройте их заново.");
+                throw new InvalidOperationException(L.T("Настройки изменены другим администратором. Закройте настройки, обновите список и откройте их заново."));
             long previous = Revision;
             Revision = checked(Revision + 1);
             var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -94,10 +94,10 @@ namespace RdsShadow
         public static string Arguments(int sessionId, int? mode, bool? control = null)
         {
             if (sessionId <= 0) throw new ArgumentOutOfRangeException(nameof(sessionId));
-            if (mode == 0) throw new InvalidOperationException("Теневой доступ выключен на сервере.");
-            if (mode.HasValue && (mode < 0 || mode > 4)) throw new InvalidOperationException("Неизвестный режим теневого доступа.");
+            if (mode == 0) throw new InvalidOperationException(L.T("Теневой доступ выключен на сервере."));
+            if (mode.HasValue && (mode < 0 || mode > 4)) throw new InvalidOperationException(L.T("Неизвестный режим теневого доступа."));
             if (control == true && (mode == 3 || mode == 4))
-                throw new InvalidOperationException("Политика сервера разрешает только просмотр.");
+                throw new InvalidOperationException(L.T("Политика сервера разрешает только просмотр."));
             bool takeControl = control ?? (mode != 3 && mode != 4);
             return "/shadow:" + sessionId + (takeControl ? " /control" : "")
                 + (mode == 2 || mode == 4 ? " /noConsentPrompt" : "");
@@ -106,13 +106,13 @@ namespace RdsShadow
         {
             switch (mode)
             {
-                case 0: return "Выключен";
-                case 1: return "Управление с подтверждением";
-                case 2: return "Управление без подтверждения";
-                case 3: return "Просмотр с подтверждением";
-                case 4: return "Просмотр без подтверждения";
-                case null: return "По настройкам Windows (запрос согласия)";
-                default: return "Неизвестный режим";
+                case 0: return L.T("Выключен");
+                case 1: return L.T("Управление с подтверждением");
+                case 2: return L.T("Управление без подтверждения");
+                case 3: return L.T("Просмотр с подтверждением");
+                case 4: return L.T("Просмотр без подтверждения");
+                case null: return L.T("По настройкам Windows (запрос согласия)");
+                default: return L.T("Неизвестный режим");
             }
         }
     }
@@ -142,11 +142,11 @@ namespace RdsShadow
         }
         public static string State(Session s, int idleMinutes)
         {
-            if (s == null) return "Нет сессии";
-            if (s.State == 4) return "Отключился";
-            if (s.State != 0) return "Состояние " + s.State;
-            if (!s.LastInput.HasValue) return "Подключён (простой неизвестен)";
-            return s.Now - s.LastInput.Value >= TimeSpan.FromMinutes(idleMinutes) ? "Простой" : "Активен";
+            if (s == null) return L.T("Нет сессии");
+            if (s.State == 4) return L.T("Отключился");
+            if (s.State != 0) return L.T("Состояние ") + s.State;
+            if (!s.LastInput.HasValue) return L.T("Подключён (простой неизвестен)");
+            return s.Now - s.LastInput.Value >= TimeSpan.FromMinutes(idleMinutes) ? L.T("Простой") : L.T("Активен");
         }
         public StatusValue Describe(string key, Session s, int idleMinutes, DateTime now)
         {
@@ -155,13 +155,13 @@ namespace RdsShadow
             if (!observed.TryGetValue(key, out old) || old.Item1 != state)
                 observed[key] = old = Tuple.Create(state, now);
             DateTime? since = null;
-            string hint = "Время с момента обнаружения статуса этой программой; ~ означает наблюдаемую длительность.";
-            if (s != null && state == "Простой")
-            { since = s.LastInput; hint = "Время с последнего ввода пользователя."; }
-            else if (s != null && state == "Отключился")
-            { since = s.Disconnected; hint = "Время с отключения RDP-клиента. Сессия остаётся на сервере."; }
+            string hint = L.T("Время с момента обнаружения статуса этой программой; ~ означает наблюдаемую длительность.");
+            if (s != null && state == L.T("Простой"))
+            { since = s.LastInput; hint = L.T("Время с последнего ввода пользователя."); }
+            else if (s != null && state == L.T("Отключился"))
+            { since = s.Disconnected; hint = L.T("Время с отключения RDP-клиента. Сессия остаётся на сервере."); }
             if (!since.HasValue || since > now)
-                return new StatusValue { Text = state, Duration = "~" + Hours(now - old.Item2), Hint = "Наблюдаемая длительность: " + hint };
+                return new StatusValue { Text = state, Duration = "~" + Hours(now - old.Item2), Hint = L.T("Наблюдаемая длительность: ") + hint };
             return new StatusValue { Text = state, Duration = Hours(now - since.Value), Hint = hint };
         }
         public void Retain(IEnumerable<string> keys)
@@ -182,17 +182,17 @@ namespace RdsShadow
     {
         public static string Check(Session selected, Session fresh, SessionAction action)
         {
-            if (!Enum.IsDefined(typeof(SessionAction), action)) return "Неизвестное действие.";
-            if (selected == null || fresh == null) return "Сессия уже завершена. Обновите список.";
+            if (!Enum.IsDefined(typeof(SessionAction), action)) return L.T("Неизвестное действие.");
+            if (selected == null || fresh == null) return L.T("Сессия уже завершена. Обновите список.");
             if (string.IsNullOrEmpty(selected.Sid) || selected.Sid != fresh.Sid || selected.Id != fresh.Id
                 || !selected.Logon.HasValue || selected.Logon != fresh.Logon)
-                return "Сессия изменилась. Выберите её заново после обновления.";
-            if (fresh.IsCurrent) return "Это ваша собственная сессия.";
-            if (fresh.Id <= 0) return "Системный сеанс недоступен.";
+                return L.T("Сессия изменилась. Выберите её заново после обновления.");
+            if (fresh.IsCurrent) return L.T("Это ваша собственная сессия.");
+            if (fresh.Id <= 0) return L.T("Системный сеанс недоступен.");
             if (action == SessionAction.Takeover && string.Equals(fresh.Station, "console", StringComparison.OrdinalIgnoreCase))
-                return "Перехват консольного сеанса не поддерживается Windows.";
+                return L.T("Перехват консольного сеанса не поддерживается Windows.");
             bool allowDisconnected = action == SessionAction.Logoff || action == SessionAction.Takeover;
-            if (fresh.State != 0 && !(allowDisconnected && fresh.State == 4)) return "Действие недоступно для текущего состояния сеанса.";
+            if (fresh.State != 0 && !(allowDisconnected && fresh.State == 4)) return L.T("Действие недоступно для текущего состояния сеанса.");
             return null;
         }
     }

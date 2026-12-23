@@ -15,7 +15,7 @@ namespace RdsShadow
 {
     internal static class UpdateClient
     {
-        public static string LastCheckStatus { get; set; } = "Проверка обновлений ещё не выполнялась.";
+        public static string LastCheckStatus { get; set; } = L.T("Проверка обновлений ещё не выполнялась.");
         public static Version Current => Assembly.GetExecutingAssembly().GetName().Version;
         private static async Task<byte[]> Get(string address, int limit, CancellationToken token)
         {
@@ -34,27 +34,27 @@ namespace RdsShadow
                     {
                         if ((int)response.StatusCode >= 300 && (int)response.StatusCode < 400)
                         {
-                            if (response.Headers.Location == null) throw new IOException("GitHub вернул некорректное перенаправление.");
+                            if (response.Headers.Location == null) throw new IOException(L.T("GitHub вернул некорректное перенаправление."));
                             var next = new Uri(uri, response.Headers.Location);
-                            if (!UpdateRules.AllowedDownloadRedirect(next)) throw new IOException("Загрузка перенаправлена за пределы GitHub.");
+                            if (!UpdateRules.AllowedDownloadRedirect(next)) throw new IOException(L.T("Загрузка перенаправлена за пределы GitHub."));
                             uri = next; continue;
                         }
-                        if (!response.IsSuccessStatusCode) throw new IOException("GitHub HTTP " + (int)response.StatusCode + ". Повторите проверку позже.");
-                        if (response.Content.Headers.ContentLength > limit) throw new IOException("Файл обновления превышает допустимый размер.");
+                        if (!response.IsSuccessStatusCode) throw new IOException("GitHub HTTP " + (int)response.StatusCode + L.T(". Повторите проверку позже."));
+                        if (response.Content.Headers.ContentLength > limit) throw new IOException(L.T("Файл обновления превышает допустимый размер."));
                         using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                         using (var result = new MemoryStream())
                         {
                             var buffer = new byte[16384]; int count;
                             while ((count = await input.ReadAsync(buffer, 0, buffer.Length, token).ConfigureAwait(false)) != 0)
                             {
-                                if (result.Length + count > limit) throw new IOException("Файл обновления превышает допустимый размер.");
+                                if (result.Length + count > limit) throw new IOException(L.T("Файл обновления превышает допустимый размер."));
                                 result.Write(buffer, 0, count);
                             }
                             return result.ToArray();
                         }
                     }
                 }
-                throw new IOException("Слишком много перенаправлений GitHub.");
+                throw new IOException(L.T("Слишком много перенаправлений GitHub."));
             }
             }
         }
@@ -64,7 +64,7 @@ namespace RdsShadow
             using (var stream = new MemoryStream(data))
             {
                 var candidate = UpdateRules.Select((PublicRelease[])new DataContractJsonSerializer(typeof(PublicRelease[])).ReadObject(stream), Current, previews);
-                LastCheckStatus = candidate == null ? "Новых выпусков в выбранном канале нет." : "Доступна версия " + candidate.Version + (candidate.Prerelease ? " (Pre-release)." : ".");
+                LastCheckStatus = candidate == null ? L.T("Новых выпусков в выбранном канале нет.") : L.T("Доступна версия ") + candidate.Version + (candidate.Prerelease ? " (Pre-release)." : ".");
                 return candidate;
             }
         }
@@ -74,11 +74,11 @@ namespace RdsShadow
             string digest = UpdateRules.Checksum(Encoding.UTF8.GetString(sums).TrimStart('\ufeff'), candidate.Installer.Name);
             if (!string.IsNullOrEmpty(candidate.Installer.Digest)
                 && !string.Equals(candidate.Installer.Digest, "sha256:" + digest, StringComparison.OrdinalIgnoreCase))
-                throw new IOException("Контрольные суммы GitHub не совпадают.");
+                throw new IOException(L.T("Контрольные суммы GitHub не совпадают."));
             byte[] data = await Get(candidate.Installer.Url, 64 * 1024 * 1024, token).ConfigureAwait(false);
             using (var stream = new MemoryStream(data))
                 if (data.LongLength != candidate.Installer.Size || !UpdateRules.HashMatches(stream, digest))
-                    throw new IOException("Проверка SHA-256 не пройдена. Установщик не будет запущен.");
+                    throw new IOException(L.T("Проверка SHA-256 не пройдена. Установщик не будет запущен."));
             AppPaths.SecureFolder(AppPaths.SharedFolder);
             string folder = Path.Combine(AppPaths.SharedFolder, "Updates"); AppPaths.SecureFolder(folder);
             folder = Path.Combine(folder, Guid.NewGuid().ToString("N")); AppPaths.SecureFolder(folder);
@@ -87,7 +87,7 @@ namespace RdsShadow
             { output.Write(data, 0, data.Length); output.Flush(true); }
             // Bind the later launch to the verified digest, never to a user-provided path.
             using (var input = File.OpenRead(path))
-                if (!UpdateRules.HashMatches(input, digest)) throw new IOException("Сохранённый установщик не прошёл проверку.");
+                if (!UpdateRules.HashMatches(input, digest)) throw new IOException(L.T("Сохранённый установщик не прошёл проверку."));
             return path;
         }
         internal static ProcessStartInfo InstallerStartInfo(string installer)
@@ -95,7 +95,7 @@ namespace RdsShadow
             string folder = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
             bool portable = AppPaths.IsPortable();
             if (!portable && !File.Exists(Path.Combine(folder, "installed.mode")))
-                throw new InvalidOperationException("Не определён режим установки. Используйте установщик вручную.");
+                throw new InvalidOperationException(L.T("Не определён режим установки. Используйте установщик вручную."));
             using (var self = Process.GetCurrentProcess())
                 return new ProcessStartInfo {
                     FileName = installer,
@@ -115,42 +115,42 @@ namespace RdsShadow
     internal sealed class UpdateForm : SystemForm
     {
         private readonly Label info = new Label { Dock = DockStyle.Fill, Padding = new Padding(18) };
-        private readonly Button install = new Button { Text = "Скачать и установить", AutoSize = true, Enabled = false };
+        private readonly Button install = new Button { Text = L.T("Скачать и установить"), AutoSize = true, Enabled = false };
         private readonly CancellationTokenSource cancellation = new CancellationTokenSource();
         private UpdateCandidate candidate;
         public UpdateForm(bool previews)
         {
-            Text = "Обновления RDS Shadow"; ClientSize = new Size(560, 220);
+            Text = L.T("Обновления RDS Shadow"); ClientSize = new Size(560, 220);
             StartPosition = FormStartPosition.CenterParent; MinimizeBox = false; MaximizeBox = false;
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 50, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
-            var close = new Button { Text = "Закрыть", AutoSize = true, DialogResult = DialogResult.Cancel };
+            var close = new Button { Text = L.T("Закрыть"), AutoSize = true, DialogResult = DialogResult.Cancel };
             buttons.Controls.Add(close); buttons.Controls.Add(install); Controls.Add(info); Controls.Add(buttons); CancelButton = close;
-            info.Text = "Установлена версия " + UpdateClient.Current.ToString(3) + ". Проверка GitHub…";
+            info.Text = L.T("Установлена версия ") + UpdateClient.Current.ToString(3) + L.T(". Проверка GitHub…");
             Shown += async (s, e) => {
                 try
                 {
                     candidate = await UpdateClient.Check(previews, cancellation.Token);
                     if (IsDisposed) return;
-                    info.Text = candidate == null ? "Новых выпусков в выбранном канале нет. Установлена версия " + UpdateClient.Current.ToString(3) + "."
-                        : "Доступна версия " + candidate.Version + (candidate.Prerelease ? " (предварительный выпуск)" : "")
-                            + ".\n\nУстановщик будет скачан с GitHub и проверен по SHA-256. Установка запускается только после вашего подтверждения.";
+                    info.Text = candidate == null ? L.T("Новых выпусков в выбранном канале нет. Установлена версия ") + UpdateClient.Current.ToString(3) + "."
+                        : L.T("Доступна версия ") + candidate.Version + (candidate.Prerelease ? L.T(" (предварительный выпуск)") : "")
+                            + L.T(".\n\nУстановщик будет скачан с GitHub и проверен по SHA-256. Установка запускается только после вашего подтверждения.");
                     install.Enabled = candidate != null;
                 }
-                catch (OperationCanceledException) { if (!IsDisposed) info.Text = "Проверка отменена или истекло время ожидания."; }
-                catch (Exception ex) { if (!IsDisposed) info.Text = "Не удалось проверить обновления: " + ex.Message; }
+                catch (OperationCanceledException) { if (!IsDisposed) info.Text = L.T("Проверка отменена или истекло время ожидания."); }
+                catch (Exception ex) { if (!IsDisposed) info.Text = L.T("Не удалось проверить обновления: ") + ex.Message; }
             };
             install.Click += async (s, e) => {
-                if (MessageBox.Show(this, "Перед установкой закройте RDS Shadow у других администраторов. Эта копия закроется и запустится снова после успешной установки. Несохранённые изменения настроек будут потеряны. Продолжить?",
+                if (MessageBox.Show(this, L.T("Перед установкой закройте RDS Shadow у других администраторов. Эта копия закроется и запустится снова после успешной установки. Несохранённые изменения настроек будут потеряны. Продолжить?"),
                     Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-                install.Enabled = false; info.Text = "Загрузка и проверка установщика…";
+                install.Enabled = false; info.Text = L.T("Загрузка и проверка установщика…");
                 try
                 {
                     string file = await UpdateClient.Download(candidate, cancellation.Token);
                     if (IsDisposed || cancellation.IsCancellationRequested) return;
                     UpdateClient.Install(file); Application.Exit();
                 }
-                catch (OperationCanceledException) { if (!IsDisposed) { info.Text = "Загрузка отменена или истекло время ожидания."; install.Enabled = true; } }
-                catch (Exception ex) { if (!IsDisposed) { info.Text = "Обновление не установлено: " + ex.Message; install.Enabled = true; } }
+                catch (OperationCanceledException) { if (!IsDisposed) { info.Text = L.T("Загрузка отменена или истекло время ожидания."); install.Enabled = true; } }
+                catch (Exception ex) { if (!IsDisposed) { info.Text = L.T("Обновление не установлено: ") + ex.Message; install.Enabled = true; } }
             };
             FormClosed += (s, e) => cancellation.Cancel();
         }

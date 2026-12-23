@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.IO;
 using System.Threading;
@@ -218,6 +219,31 @@ static class Tests
         Check(ShadowSnapshot.FromEvents(new ShadowEvent[0], new[] { shadowSession }, false).Limitation != null, "Incomplete history explicitly unknown");
         shadowSession.State = 4;
         Check(shadow.Describe(shadowSession) == null, "Disconnected session loses shadow highlight");
+        var recipientNow = DateTime.UtcNow;
+        var mapped = new[] { new Person { Sid = "S-1-5-21-1-2-3-7", Name = "Mapped", Account = "EXAMPLE\\a" } };
+        var targets = new[] {
+            new Session { Id = 7, Sid = mapped[0].Sid, State = 0, Logon = recipientNow, IsCurrent = true },
+            new Session { Id = 8, Sid = mapped[0].Sid, State = 0, Logon = recipientNow },
+            new Session { Id = 9, Sid = "S-1-5-21-1-2-3-9", State = 0, Logon = recipientNow },
+            new Session { Id = 10, Sid = mapped[0].Sid, State = 4, Logon = recipientNow },
+            new Session { Id = 0, Sid = "S-1-5-18", State = 0, Logon = recipientNow }
+        };
+        Check(MessageRules.Recipients(targets, mapped, false).Select(t => t.Id).SequenceEqual(new[] { 7, 8 }), "Named broadcast includes every active mapped session, including own, without service or disconnected sessions");
+        Check(MessageRules.Recipients(targets, mapped, true).Select(t => t.Id).SequenceEqual(new[] { 7, 8, 9 }), "Server broadcast includes active unnamed users");
+        Check(MessageRules.Check(targets[0], targets[0]) == null, "Sending to own session is allowed");
+        Check(MessageRules.Check(targets[0], null) != null, "Ended message recipient rejected");
+        var recycled = new Session { Id = 7, Sid = targets[0].Sid, State = 0, Logon = recipientNow.AddMinutes(1) };
+        Check(MessageRules.Check(targets[0], recycled) != null, "Reused message recipient ID rejected even for same SID");
+        Check(L.Count == 201 && L.Codes.Length == 10, "Complete ten-language resource set");
+        Check(L.Resolve("de-DE") == "de" && L.Resolve("pt-PT") == "pt-BR" && L.Resolve("zh-CN") == "zh-Hans" && L.Resolve("ar-SA") == "en", "System language matching and English fallback");
+        foreach (var code in L.Codes)
+        {
+            L.Current = code;
+            Check(L.Keys.All(k => !string.IsNullOrWhiteSpace(L.T(k))), "All resources present for " + code);
+            Check(L.T("Отключить сеанс") != L.T("Выйти из системы") && L.T("Перехватить сеанс") != L.T("Управление"), "Distinct session action labels for " + code);
+            Check(L.T("Техническая поддержка: support@itios.ru").Contains("support@itios.ru"), "Support address unchanged for " + code);
+        }
+        L.Current = "ru";
         Console.WriteLine(checks + " checks passed.");
         return 0;
     }

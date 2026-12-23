@@ -24,7 +24,7 @@ namespace RdsShadow
         }
         public static ShadowSnapshot FromEvents(IEnumerable<ShadowEvent> events, IEnumerable<Session> sessions, bool complete)
         {
-            var result = new ShadowSnapshot(complete ? null : "История shadow неполна: отсутствие подключения не подтверждено");
+            var result = new ShadowSnapshot(complete ? null : L.T("История shadow неполна: отсутствие подключения не подтверждено"));
             // Log reader supplies reverse record order; timestamps alone can tie or move backwards.
             var latest = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var descriptions = new Dictionary<string, List<string>>();
@@ -40,9 +40,9 @@ namespace RdsShadow
                 string key = Key(session);
                 List<string> list;
                 if (!descriptions.TryGetValue(key, out list)) descriptions[key] = list = new List<string>();
-                list.Add((control ? "Управление: " : "Просмотр: ") + e.Admin + " · " + e.Computer);
+                list.Add((control ? L.T("Управление: ") : L.T("Просмотр: ")) + e.Admin + " · " + e.Computer);
             }
-            foreach (var pair in descriptions) result.connected[pair.Key] = "Shadow по журналу сервера:\n" + string.Join("\n", pair.Value);
+            foreach (var pair in descriptions) result.connected[pair.Key] = L.T("Shadow по журналу сервера:\n") + string.Join("\n", pair.Value);
             return result;
         }
     }

@@ -24,6 +24,7 @@ namespace RdsShadow
                 catch { Environment.ExitCode = 1; }
                 return;
             }
+            L.Initialize();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             // One window per folder in this desktop session; the shared store serializes writes.
@@ -33,13 +34,13 @@ namespace RdsShadow
             bool created;
             using (var mutex = new Mutex(true, @"Local\RdsShadow-" + key, out created))
             {
-                if (!created) { MessageBox.Show("Программа из этой папки уже открыта в вашей сессии.", "RDS — пользователи"); return; }
+                if (!created) { MessageBox.Show(L.T("Программа из этой папки уже открыта в вашей сессии."), L.T("RDS — пользователи")); return; }
                 try
                 {
                     string path = AppPaths.SettingsFile();
                     Application.Run(new MainForm(Settings.Load(path), path));
                 }
-                catch (Exception ex) { MessageBox.Show(ex.Message, "Не удалось запустить RDS — пользователи", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                catch (Exception ex) { MessageBox.Show(ex.Message, L.T("Не удалось запустить RDS — пользователи"), MessageBoxButtons.OK, MessageBoxIcon.Error); }
                 finally { mutex.ReleaseMutex(); }
             }
         }
@@ -49,7 +50,7 @@ namespace RdsShadow
     {
         public static DataGridView Grid()
         {
-            return new DataGridView {
+            return new SmoothGrid {
                 Dock = DockStyle.Fill, BackgroundColor = SystemColors.Window, BorderStyle = BorderStyle.None,
                 AutoGenerateColumns = false, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
                 AllowUserToResizeRows = false, RowHeadersVisible = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
@@ -72,7 +73,7 @@ namespace RdsShadow
                 // Cell style also overrides the editable Name column's foreground.
                 cell.Style.ForeColor = color;
                 cell.Style.SelectionForeColor = SystemColors.HighlightText;
-                cell.ToolTipText = disabled == true ? "Учётная запись отключена" : disabled == false ? "Учётная запись включена" : "Статус учётной записи не получен";
+                cell.ToolTipText = disabled == true ? L.T("Учётная запись отключена") : disabled == false ? L.T("Учётная запись включена") : L.T("Статус учётной записи не получен");
             }
         }
         public static Color SessionBackground(bool own, bool shadow)
@@ -119,9 +120,9 @@ namespace RdsShadow
         private readonly string path;
         private readonly DataGridView grid = Ui.Grid();
         private readonly TextBox search = new TextBox { Width = 260, Margin = new Padding(8, 10, 8, 4) };
-        private readonly Label status = new Label { Dock = DockStyle.Bottom, Height = 30, Padding = new Padding(10, 6, 10, 4), AutoEllipsis = true };
+        private readonly FooterStatus status = new FooterStatus();
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 15000 };
-        private ShadowSnapshot shadows = new ShadowSnapshot("Статус shadow ещё не прочитан");
+        private ShadowSnapshot shadows = new ShadowSnapshot(L.T("Статус shadow ещё не прочитан"));
         private string pendingAddedSid;
         private readonly StatusTracker tracker = new StatusTracker();
         private List<Session> sessions = new List<Session>();
@@ -132,24 +133,31 @@ namespace RdsShadow
         private DateTime lastUpdateCheck = DateTime.MinValue;
         private readonly CancellationTokenSource closing = new CancellationTokenSource();
 
-        public MainForm(Settings value, string file)
+        public MainForm(Settings value, string file) : this(value, file, true) { }
+        public MainForm(Settings value, string file, bool live)
         {
             settings = value; path = file; timer.Interval = settings.PollSeconds * 1000;
             Text = "RDS Shadow · " + Environment.MachineName;
             StartPosition = FormStartPosition.CenterScreen;
             Size = new Size(1080, 620); MinimumSize = new Size(850, 420);
-            var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 52, Padding = new Padding(6), WrapContents = false };
-            toolbar.Controls.Add(new Label { Text = "Поиск:", AutoSize = true, Margin = new Padding(5, 11, 0, 0) });
-            toolbar.Controls.Add(search);
-            toolbar.Controls.Add(Ui.Button("Подключиться", async (s, e) => await Connect()));
-            toolbar.Controls.Add(Ui.Button("Обновить", async (s, e) => { await RefreshSessions(); await RefreshAccountStates(true); }));
-            toolbar.Controls.Add(Ui.Button("Свойства", async (s, e) => await EditSettings()));
-            Ui.Column(grid, "Имя сотрудника", "Name", 180);
-            Ui.Column(grid, "Учётная запись", "Account", 175);
-            Ui.Column(grid, "Статус", "State", 130);
-            Ui.Column(grid, "Время чч:мм", "Duration", 90);
-            Ui.Column(grid, "ID сессии", "Id", 65);
-            Ui.Column(grid, "Сеанс", "Station", 100);
+            var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6), WrapContents = true };
+            toolbar.Controls.Add(new Label { Text = L.T("Поиск:"), AutoSize = true, Margin = new Padding(5, 11, 0, 0) });
+            toolbar.Controls.Add(SearchField.Wrap(search));
+            toolbar.Controls.Add(Ui.Button(L.T("Подключиться"), async (s, e) => await Connect()));
+            toolbar.Controls.Add(Ui.Button(L.T("Обновить"), async (s, e) => { await RefreshSessions(); await RefreshAccountStates(true); }));
+            toolbar.Controls.Add(Ui.Button(L.T("Свойства"), async (s, e) => await EditSettings()));
+            var announce = new ContextMenuStrip();
+            announce.Items.Add(L.T("Всем именованным пользователям"), null, async (s, e) => await ComposeMessage(null, false));
+            announce.Items.Add(L.T("Всем пользователям сервера"), null, async (s, e) => await ComposeMessage(null, true));
+            var announceButton = Ui.Button(L.T("Оповещение ▾"), (s, e) => { var button = (Control)s; announce.Show(button, new Point(0, button.Height)); });
+            toolbar.Controls.Add(announceButton);
+            Disposed += (s, e) => announce.Dispose();
+            Ui.Column(grid, L.T("Имя сотрудника"), "Name", 180);
+            Ui.Column(grid, L.T("Учётная запись"), "Account", 175);
+            Ui.Column(grid, L.T("Статус"), "State", 130);
+            Ui.Column(grid, L.T("Время чч:мм"), "Duration", 90);
+            Ui.Column(grid, L.T("ID сессии"), "Id", 65);
+            Ui.Column(grid, L.T("Сеанс"), "Station", 100);
             grid.Columns["Id"].DefaultCellStyle.NullValue = "—";
             grid.SortCompare += (s, e) => {
                 if (e.Column.Name == "Id") e.SortResult = Convert.ToInt32(e.CellValue1).CompareTo(Convert.ToInt32(e.CellValue2));
@@ -170,6 +178,10 @@ namespace RdsShadow
                 item.Click += async (s, e) => await Perform(action);
                 menu.Items.Add(item);
             }
+            menu.Items.Add(new ToolStripSeparator());
+            var messageItem = new ToolStripMenuItem(L.T("Сообщение"));
+            messageItem.Click += async (s, e) => await ComposeMessage(grid.CurrentRow?.Tag as Session, false);
+            menu.Items.Add(messageItem);
             grid.ContextMenuStrip = menu;
             grid.CellMouseDown += (s, e) => {
                 if (e.Button != MouseButtons.Right) return;
@@ -179,12 +191,13 @@ namespace RdsShadow
             menu.Opening += (s, e) => {
                 var selected = grid.CurrentRow?.Tag as Session;
                 e.Cancel = selected == null || !valid || connecting || refreshing;
+                messageItem.Enabled = selected != null && selected.State == 0;
                 if (!e.Cancel) foreach (ToolStripItem item in menu.Items)
                     if (item.Tag is SessionAction) item.Enabled = SessionActionGuard.Check(selected, selected, (SessionAction)item.Tag) == null;
             };
             grid.KeyDown += async (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await Connect(); } };
             timer.Tick += async (s, e) => { await RefreshSessions(); await AutoCheck(); };
-            Shown += async (s, e) => { await RefreshSessions(); if (!IsDisposed) { timer.Start(); } await AutoCheck(); };
+            if (live) Shown += async (s, e) => { await RefreshSessions(); if (!IsDisposed) { timer.Start(); } await AutoCheck(); };
             FormClosed += (s, e) => { closing.Cancel(); timer.Stop(); timer.Dispose(); menu.Dispose(); };
             FormClosing += (s, e) => { if (connecting) e.Cancel = true; };
         }
@@ -203,15 +216,14 @@ namespace RdsShadow
                 sessions = fresh; valid = true; grid.Enabled = true;
                 Render();
                 _ = RefreshAccountStates();
-                status.ForeColor = SystemColors.ControlText;
-                status.Text = "Обновлено " + DateTime.Now.ToString("HH:mm:ss") + " · ~ по наблюдению программы" + (shadows.Limitation == null ? "" : " · shadow: неполные данные");
+                status.Updated(DateTime.Now, shadows.Limitation);
             }
             catch (Exception ex)
             {
                 if (!IsDisposed)
                 {
-                    valid = false; grid.Enabled = false; status.ForeColor = Color.Firebrick;
-                    status.Text = "Данные не обновлены, подключение заблокировано: " + ex.Message;
+                    valid = false; grid.Enabled = false;
+                    status.Error(ex.Message);
                 }
             }
             finally { refreshing = false; }
@@ -258,7 +270,7 @@ namespace RdsShadow
                         && account.IndexOf(filter, StringComparison.CurrentCultureIgnoreCase) < 0) continue;
                     string shadowHint = shadows.Describe(s);
                     bool shadow = shadowHint != null;
-                    int index = grid.Rows.Add(p.Name, account, state.Text + (s?.IsCurrent == true ? " · ваша" : "") + (shadow ? " · shadow" : ""),
+                    int index = grid.Rows.Add(p.Name, account, state.Text + (s?.IsCurrent == true ? L.T(" · ваша") : "") + (shadow ? " · shadow" : ""),
                         state.Duration, s == null ? (object)null : s.Id, s?.Station ?? "—");
                     var row = grid.Rows[index]; row.Tag = s; row.Cells[0].Tag = key;
                     bool? disabled;
@@ -267,7 +279,7 @@ namespace RdsShadow
                     row.DefaultCellStyle.BackColor = Ui.SessionBackground(s?.IsCurrent == true, shadow);
                     row.Cells[1].Tag = p.Sid;
                     foreach (DataGridViewCell cell in row.Cells)
-                        cell.ToolTipText += "\n" + (shadowHint ?? shadows.Limitation ?? "Shadow-подключений по журналу сервера нет");
+                        cell.ToolTipText += "\n" + (shadowHint ?? shadows.Limitation ?? L.T("Shadow-подключений по журналу сервера нет"));
                     row.Cells[3].ToolTipText += " · " + state.Hint;
                 }
             }
@@ -290,18 +302,18 @@ namespace RdsShadow
             {
                 await UpdateClient.Check(settings.IncludePrereleases, closing.Token);
             }
-            catch (Exception) { UpdateClient.LastCheckStatus = "Автоматическая проверка не выполнена. Можно повторить её вручную."; }
+            catch (Exception) { UpdateClient.LastCheckStatus = L.T("Автоматическая проверка не выполнена. Можно повторить её вручную."); }
             finally { checkingUpdates = false; }
         }
         private static string ActionLabel(SessionAction action)
         {
             switch (action)
             {
-                case SessionAction.Control: return "Управление";
-                case SessionAction.View: return "Просмотр";
-                case SessionAction.Disconnect: return "Отключить сеанс";
-                case SessionAction.Logoff: return "Выйти из системы";
-                default: return "Перехватить сеанс";
+                case SessionAction.Control: return L.T("Управление");
+                case SessionAction.View: return L.T("Просмотр");
+                case SessionAction.Disconnect: return L.T("Отключить сеанс");
+                case SessionAction.Logoff: return L.T("Выйти из системы");
+                default: return L.T("Перехватить сеанс");
             }
         }
         private Task Connect() => Perform(SessionAction.Control);
@@ -309,7 +321,7 @@ namespace RdsShadow
         {
             if (connecting || refreshing || !valid) return;
             var selected = grid.CurrentRow?.Tag as Session;
-            if (selected == null) { MessageBox.Show(this, "У выбранного пользователя нет сеанса.", Text); return; }
+            if (selected == null) { MessageBox.Show(this, L.T("У выбранного пользователя нет сеанса."), Text); return; }
             connecting = true;
             try
             {
@@ -317,11 +329,11 @@ namespace RdsShadow
                 if (problem != null) throw new InvalidOperationException(problem);
                 if (action == SessionAction.Disconnect || action == SessionAction.Logoff || action == SessionAction.Takeover)
                 {
-                    string consequence = action == SessionAction.Disconnect ? "Клиент пользователя будет отключён. Приложения останутся открытыми."
-                        : action == SessionAction.Logoff ? "Все приложения пользователя будут закрыты. Несохранённые данные могут быть потеряны."
-                        : "Ваше RDP-подключение будет переключено на этот сеанс, клиент пользователя отключится. Windows запросит пароль пользователя в отдельном окне. Консольные подключения не поддерживаются.";
+                    string consequence = action == SessionAction.Disconnect ? L.T("Клиент пользователя будет отключён. Приложения останутся открытыми.")
+                        : action == SessionAction.Logoff ? L.T("Все приложения пользователя будут закрыты. Несохранённые данные могут быть потеряны.")
+                        : L.T("Ваше RDP-подключение будет переключено на этот сеанс, клиент пользователя отключится. Откроется окно учётных данных Windows для ввода пароля пользователя. Консольные подключения не поддерживаются.");
                     if (MessageBox.Show(this, ActionLabel(action) + "?\n\n" + selected.Account + " · ID " + selected.Id + "\n\n" + consequence,
-                        "Подтверждение действия", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                        L.T("Подтверждение действия"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 }
                 var fresh = await Task.Run(() => WindowsData.Sessions());
                 if (IsDisposed) return;
@@ -340,20 +352,44 @@ namespace RdsShadow
                 {
                     var own = fresh.FirstOrDefault(s => s.IsCurrent);
                     if (own == null || !own.Station.StartsWith("RDP-", StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("Перехват доступен из административного RDP-сеанса. Подключитесь к серверу по RDP.");
-                    string system = Environment.GetFolderPath(Environment.SpecialFolder.System);
-                    // Only a validated integer enters the command line. The native tool prompts for the password.
-                    using (Process.Start(new ProcessStartInfo {
-                        FileName = Path.Combine(system, "cmd.exe"),
-                        Arguments = "/D /S /K \"\"" + Path.Combine(system, "tscon.exe") + "\" " + current.Id + " /password:* /v\"", UseShellExecute = true
-                    })) { }
+                        throw new InvalidOperationException(L.T("Перехват доступен из административного RDP-сеанса. Подключитесь к серверу по RDP."));
+                    await SessionOperations.Takeover(this, current);
                 }
                 else await Task.Run(() => WindowsData.EndConnection(selected, action));
             }
             catch (Exception ex)
             {
-                if (!IsDisposed) MessageBox.Show(this, ex.Message, "Действие не выполнено", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!IsDisposed) MessageBox.Show(this, ex.Message, L.T("Действие не выполнено"), MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+            finally { connecting = false; if (!IsDisposed) await RefreshSessions(); }
+        }
+        private async Task ComposeMessage(Session selected, bool all)
+        {
+            if (connecting || refreshing) return;
+            connecting = true;
+            try
+            {
+                var saved = Settings.Load(path);
+                var fresh = await Task.Run(() => WindowsData.Sessions());
+                if (IsDisposed) return;
+                List<Session> targets;
+                string scope;
+                if (selected != null)
+                {
+                    var current = fresh.FirstOrDefault(s => s.Id == selected.Id);
+                    string problem = MessageRules.Check(selected, current);
+                    if (problem != null) throw new InvalidOperationException(problem);
+                    targets = new List<Session> { current }; scope = selected.Account;
+                }
+                else
+                {
+                    targets = MessageRules.Recipients(fresh, saved.People, all);
+                    scope = all ? L.T("Всем пользователям сервера") : L.T("Всем именованным пользователям");
+                }
+                if (targets.Count == 0) { MessageBox.Show(this, L.T("Нет подключённых получателей."), L.T("Сообщение")); return; }
+                using (var dialog = new MessageForm(targets, scope)) dialog.ShowDialog(this);
+            }
+            catch (Exception ex) { if (!IsDisposed) MessageBox.Show(this, ex.Message, L.T("Сообщение"), MessageBoxButtons.OK, MessageBoxIcon.Error); }
             finally { connecting = false; if (!IsDisposed) await RefreshSessions(); }
         }
         private void ApplySavedSettings(Settings value, string addedSid)
@@ -386,8 +422,8 @@ namespace RdsShadow
         private readonly ComboBox poll = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 65, Margin = new Padding(6, 10, 6, 4) };
         private readonly Label policyStatus = new Label { AutoSize = true, Margin = new Padding(10) };
         private bool applyingPolicy;
-        private readonly CheckBox autoUpdates = new CheckBox { Text = "Автоматически проверять обновления при запуске и раз в сутки", AutoSize = true };
-        private readonly CheckBox previews = new CheckBox { Text = "Включать предварительные выпуски (Pre-release)", AutoSize = true };
+        private readonly CheckBox autoUpdates = new CheckBox { Text = L.T("Автоматически проверять обновления при запуске и раз в сутки"), AutoSize = true };
+        private readonly CheckBox previews = new CheckBox { Text = L.T("Включать предварительные выпуски (Pre-release)"), AutoSize = true };
         private readonly NumericUpDown idle = new NumericUpDown { Minimum = 1, Maximum = 240, Width = 65, Margin = new Padding(6, 10, 6, 4) };
         private readonly Label note = new Label { Dock = DockStyle.Top, Height = 70, Padding = new Padding(10), AutoEllipsis = true };
         private List<AccountRow> rows = new List<AccountRow>();
@@ -396,24 +432,27 @@ namespace RdsShadow
         public Settings Result { get; private set; }
         public string AddedSid { get; private set; }
         private readonly AddedPeopleTracker addedPeople;
+        private readonly ComboBox language = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 210 };
 
-        public SettingsForm(Settings settings, string file)
+        public SettingsForm(Settings settings, string file) : this(settings, file, true) { }
+        public SettingsForm(Settings settings, string file, bool live)
         {
             original = settings; path = file; addedPeople = new AddedPeopleTracker(settings.People);
-            Text = "Настройки RDS Shadow";
+            language.Items.AddRange(L.Names); language.SelectedIndex = Array.IndexOf(L.Codes, L.Current);
+            Text = L.T("Настройки RDS Shadow");
             Size = new Size(1180, 760); MinimumSize = new Size(1060, 620); StartPosition = FormStartPosition.CenterParent;
             idle.Value = settings.IdleMinutes;
             foreach (int seconds in Settings.PollChoices) poll.Items.Add(seconds);
             poll.SelectedItem = settings.PollSeconds;
             autoUpdates.Checked = settings.AutoCheckUpdates; previews.Checked = settings.IncludePrereleases;
-            var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 50, WrapContents = false };
-            toolbar.Controls.Add(new Label { Text = "Поиск:", AutoSize = true, Margin = new Padding(10, 13, 0, 0) });
-            toolbar.Controls.Add(search);
-            toolbar.Controls.Add(Ui.Button("Обновить пользователей", async (s, e) => await LoadAccounts()));
-            Ui.Column(grid, "Учётная запись", "Account", 180);
-            Ui.Column(grid, "Имя в Active Directory / Windows", "DirectoryName", 180);
-            Ui.Column(grid, "Ваше имя сотрудника", "Name", 200, false);
-            Ui.Column(grid, "Источник", "Source", 130);
+            var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
+            toolbar.Controls.Add(new Label { Text = L.T("Поиск:"), AutoSize = true, Margin = new Padding(10, 13, 0, 0) });
+            toolbar.Controls.Add(SearchField.Wrap(search));
+            toolbar.Controls.Add(Ui.Button(L.T("Обновить пользователей"), async (s, e) => await LoadAccounts()));
+            Ui.Column(grid, L.T("Учётная запись"), "Account", 180);
+            Ui.Column(grid, L.T("Имя в Active Directory / Windows"), "DirectoryName", 180);
+            Ui.Column(grid, L.T("Ваше имя сотрудника"), "Name", 200, false);
+            Ui.Column(grid, L.T("Источник"), "Source", 130);
             grid.Columns["Name"].DefaultCellStyle.BackColor = SystemColors.Info;
             grid.Columns["Name"].DefaultCellStyle.ForeColor = SystemColors.InfoText;
             grid.EditMode = DataGridViewEditMode.EditOnEnter;
@@ -426,50 +465,52 @@ namespace RdsShadow
                 foreach (DataGridViewRow row in grid.Rows) Ui.AccountStyle(row, (row.DataBoundItem as AccountRow)?.Disabled);
             };
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 52, FlowDirection = FlowDirection.RightToLeft };
-            save = Ui.Button("Сохранить", (s, e) => Save());
-            var cancel = Ui.Button("Отмена", (s, e) => { DialogResult = DialogResult.Cancel; Close(); });
+            save = Ui.Button(L.T("Сохранить"), (s, e) => Save());
+            var cancel = Ui.Button(L.T("Отмена"), (s, e) => { DialogResult = DialogResult.Cancel; Close(); });
             bottom.Controls.Add(cancel); bottom.Controls.Add(save);
-            toolbar.Controls.Add(Ui.Button("Взять имя из каталога", (s, e) => {
+            toolbar.Controls.Add(Ui.Button(L.T("Взять имя из каталога"), (s, e) => {
                 grid.EndEdit();
                 var r = grid.CurrentRow?.DataBoundItem as AccountRow;
                 if (r != null) { r.Name = r.DirectoryName; addedPeople.Record(r.Sid, r.Name); grid.Refresh(); }
             }));
             var tabs = new TabControl { Dock = DockStyle.Fill };
-            var users = new TabPage("Пользователи"); var general = new TabPage("Общие");
-            var server = new TabPage("Сервер"); var updatePage = new TabPage("Обновления");
+            var users = new TabPage(L.T("Пользователи")); var general = new TabPage(L.T("Общие"));
+            var server = new TabPage(L.T("Сервер")); var updatePage = new TabPage(L.T("Обновления"));
             tabs.TabPages.AddRange(new[] { users, general, server, updatePage, AboutPage.Create() });
             tabs.SelectedIndex = 0;
             users.Controls.Add(grid); users.Controls.Add(note); users.Controls.Add(toolbar);
-            var generalGroup = new GroupBox { Text = "Обновление списка и статусы", Dock = DockStyle.Top, Height = 145, Padding = new Padding(12) };
+            var generalGroup = new GroupBox { Text = L.T("Обновление списка и статусы"), Dock = DockStyle.Top, Height = 205, Padding = new Padding(12) };
             var generalFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-            var pollingRow = new FlowLayoutPanel { Width = 600, Height = 46 };
-            pollingRow.Controls.Add(new Label { Text = "Обновлять список каждые (сек.):", AutoSize = true, Margin = new Padding(5, 14, 5, 0) }); pollingRow.Controls.Add(poll);
-            var idleRow = new FlowLayoutPanel { Width = 600, Height = 46 };
-            idleRow.Controls.Add(new Label { Text = "Считать простоем отсутствие ввода от (мин.):", AutoSize = true, Margin = new Padding(5, 14, 5, 0) }); idleRow.Controls.Add(idle);
-            generalFlow.Controls.Add(pollingRow); generalFlow.Controls.Add(idleRow); generalGroup.Controls.Add(generalFlow); general.Controls.Add(generalGroup);
-            var policyGroup = new GroupBox { Text = "Теневой доступ — параметры всего сервера", Dock = DockStyle.Top, Height = 235, Padding = new Padding(14) };
+            var pollingRow = new FlowLayoutPanel { Width = 950, Height = 46 };
+            pollingRow.Controls.Add(new Label { Text = L.T("Обновлять список каждые (сек.):"), AutoSize = true, Margin = new Padding(5, 14, 5, 0) }); pollingRow.Controls.Add(poll);
+            var idleRow = new FlowLayoutPanel { Width = 950, Height = 46 };
+            idleRow.Controls.Add(new Label { Text = L.T("Считать простоем отсутствие ввода от (мин.):"), AutoSize = true, Margin = new Padding(5, 14, 5, 0) }); idleRow.Controls.Add(idle);
+            var languageRow = new FlowLayoutPanel { Width = 950, Height = 50 };
+            languageRow.Controls.Add(new Label { Text = L.T("Язык интерфейса (после перезапуска):"), AutoSize = true, Margin = new Padding(5, 6, 8, 0) }); languageRow.Controls.Add(language);
+            generalFlow.Controls.Add(pollingRow); generalFlow.Controls.Add(idleRow); generalFlow.Controls.Add(languageRow); generalGroup.Controls.Add(generalFlow); general.Controls.Add(generalGroup);
+            var policyGroup = new GroupBox { Text = L.T("Теневой доступ — параметры всего сервера"), Dock = DockStyle.Top, Height = 280, Padding = new Padding(14) };
             var policyPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-            policyPanel.Controls.Add(new Label { Text = "Меняйте этот раздел только при настройке сервера. Для обычного подключения используйте основное окно.\nИзменения применяются сразу и действуют для всех администраторов; GPO может их переопределить.", AutoSize = true, MaximumSize = new Size(920, 0), Margin = new Padding(5, 8, 5, 14) });
-            policyStatus.Text = "Текущий режим: " + ShadowMode.Describe(WindowsPolicy.Read()); policyPanel.Controls.Add(policyStatus);
-            var policyButtons = new FlowLayoutPanel { Width = 950, Height = 55, WrapContents = false };
-            policyButtons.Controls.Add(Ui.Button("Включить без подтверждения", async (s, e) => await SetPolicy(2)));
-            policyButtons.Controls.Add(Ui.Button("Включить с подтверждением", async (s, e) => await SetPolicy(1)));
-            policyButtons.Controls.Add(Ui.Button("Выключить", async (s, e) => await SetPolicy(0)));
+            policyPanel.Controls.Add(new Label { Text = L.T("Меняйте этот раздел только при настройке сервера. Для обычного подключения используйте основное окно.\nИзменения применяются сразу и действуют для всех администраторов; GPO может их переопределить."), AutoSize = true, MaximumSize = new Size(920, 0), Margin = new Padding(5, 8, 5, 14) });
+            policyStatus.Text = L.T("Текущий режим: ") + ShadowMode.Describe(WindowsPolicy.Read()); policyPanel.Controls.Add(policyStatus);
+            var policyButtons = new FlowLayoutPanel { Width = 950, AutoSize = true, WrapContents = true };
+            policyButtons.Controls.Add(Ui.Button(L.T("Включить без подтверждения"), async (s, e) => await SetPolicy(2)));
+            policyButtons.Controls.Add(Ui.Button(L.T("Включить с подтверждением"), async (s, e) => await SetPolicy(1)));
+            policyButtons.Controls.Add(Ui.Button(L.T("Выключить"), async (s, e) => await SetPolicy(0)));
             policyPanel.Controls.Add(policyButtons); policyGroup.Controls.Add(policyPanel); server.Controls.Add(policyGroup);
-            var updateGroup = new GroupBox { Text = "Обновления с GitHub", Dock = DockStyle.Top, Height = 270, Padding = new Padding(14) };
+            var updateGroup = new GroupBox { Text = L.T("Обновления с GitHub"), Dock = DockStyle.Top, Height = 270, Padding = new Padding(14) };
             var updateFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-            updateFlow.Controls.Add(new Label { Text = "Версия " + UpdateClient.Current.ToString(3) + ". Проверка не требует GitHub-аккаунта.\nСкачивание и установка — только после подтверждения администратора.", AutoSize = true, Margin = new Padding(5, 8, 5, 14) });
+            updateFlow.Controls.Add(new Label { Text = L.T("Версия ") + UpdateClient.Current.ToString(3) + L.T(". Проверка не требует GitHub-аккаунта.\nСкачивание и установка — только после подтверждения администратора."), AutoSize = true, Margin = new Padding(5, 8, 5, 14) });
             var checkStatus = new Label { Text = UpdateClient.LastCheckStatus, AutoSize = true, Margin = new Padding(5, 2, 5, 10) };
             updateFlow.Controls.Add(checkStatus);
             updatePage.Enter += (s, e) => checkStatus.Text = UpdateClient.LastCheckStatus;
             updateFlow.Controls.Add(autoUpdates); updateFlow.Controls.Add(previews);
-            updateFlow.Controls.Add(Ui.Button("Проверить обновления", (s, e) => { using (var dialog = new UpdateForm(previews.Checked)) dialog.ShowDialog(this); checkStatus.Text = UpdateClient.LastCheckStatus; }));
+            updateFlow.Controls.Add(Ui.Button(L.T("Проверить обновления"), (s, e) => { using (var dialog = new UpdateForm(previews.Checked)) dialog.ShowDialog(this); checkStatus.Text = UpdateClient.LastCheckStatus; }));
             updateGroup.Controls.Add(updateFlow); updatePage.Controls.Add(updateGroup);
             Controls.Add(tabs); Controls.Add(bottom);
             FormClosing += (s, e) => { if (applyingPolicy) e.Cancel = true; };
             CancelButton = cancel;
             search.TextChanged += (s, e) => Bind();
-            Shown += async (s, e) => await LoadAccounts();
+            if (live) Shown += async (s, e) => await LoadAccounts();
         }
         private async Task SetPolicy(int mode)
         {
@@ -480,10 +521,10 @@ namespace RdsShadow
             try
             {
                 await WindowsPolicy.Apply(mode);
-                policyStatus.Text = "Теневой доступ: " + ShadowMode.Describe(WindowsPolicy.Read());
-                MessageBox.Show(this, "Параметры применены. Доменная GPO может изменить их при обновлении политик.\nСлужбы и текущие сеансы не перезапускались.", Text);
+                policyStatus.Text = L.T("Теневой доступ: ") + ShadowMode.Describe(WindowsPolicy.Read());
+                MessageBox.Show(this, L.T("Параметры применены. Доменная GPO может изменить их при обновлении политик.\nСлужбы и текущие сеансы не перезапускались."), Text);
             }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, "Не удалось изменить режим", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, L.T("Не удалось изменить режим"), MessageBoxButtons.OK, MessageBoxIcon.Error); }
             finally { applyingPolicy = false; if (!IsDisposed) Enabled = true; }
         }
         private Settings Draft()
@@ -498,17 +539,17 @@ namespace RdsShadow
             if (loading) return;
             loading = true; save.Enabled = false; grid.Enabled = false; search.Enabled = false;
             var seed = rows.Count == 0 ? original : Draft();
-            note.Text = "Чтение пользователей домена и этого сервера…";
+            note.Text = L.T("Чтение пользователей домена и этого сервера…");
             try
             {
                 var accounts = await Task.Run(() => WindowsData.Accounts(seed));
                 if (IsDisposed) return;
                 rows = accounts.Rows; Bind();
-                note.Text = "Заполните столбец «Ваше имя сотрудника»: только пользователи с назначенным именем попадут в основное окно. Очистите имя, чтобы скрыть пользователя.\n"
-                    + (accounts.Warning.Length > 0 ? "Список может быть неполным: " + accounts.Warning : "Найдено: " + rows.Count + ". Сопоставления сохраняются по SID; доступы пользователей не изменяются.");
+                note.Text = L.T("Заполните столбец «Ваше имя сотрудника»: только пользователи с назначенным именем попадут в основное окно. Очистите имя, чтобы скрыть пользователя.\n")
+                    + (accounts.Warning.Length > 0 ? L.T("Список может быть неполным: ") + accounts.Warning : L.T("Найдено: ") + rows.Count + L.T(". Сопоставления сохраняются по SID; доступы пользователей не изменяются."));
                 note.ForeColor = accounts.Warning.Length > 0 ? Color.Firebrick : SystemColors.ControlText;
             }
-            catch (Exception ex) { if (!IsDisposed) note.Text = "Ошибка чтения: " + ex.Message; }
+            catch (Exception ex) { if (!IsDisposed) note.Text = L.T("Ошибка чтения: ") + ex.Message; }
             finally
             {
                 loading = false;
@@ -533,11 +574,15 @@ namespace RdsShadow
             if (loading) return;
             try
             {
-                var draft = Draft(); draft.Save(path); Result = draft; AddedSid = addedPeople.Last(draft.People);
+                var draft = Draft(); draft.Save(path);
+                if (L.Codes[language.SelectedIndex] != L.Current)
+                    try { L.SavePreference(L.Codes[language.SelectedIndex]); }
+                    catch (Exception ex) { MessageBox.Show(this, L.T("Настройки сохранены, но язык сохранить не удалось: ") + ex.Message, Text); }
+                Result = draft; AddedSid = addedPeople.Last(draft.People);
                 DialogResult = DialogResult.OK; Close();
             }
             catch (Exception ex)
-            { MessageBox.Show(this, "Настройки не сохранены.\n\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            { MessageBox.Show(this, L.T("Настройки не сохранены.\n\n") + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
     }
 }

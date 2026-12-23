@@ -17,7 +17,7 @@ namespace RdsShadow
             try
             {
                 using (var configuration = new EventLogConfiguration(Log))
-                    if (!configuration.IsEnabled) return new ShadowSnapshot("Журнал shadow отключён");
+                    if (!configuration.IsEnabled) return new ShadowSnapshot(L.T("Журнал shadow отключён"));
                 var active = sessions.Where(s => s.Logon.HasValue && s.State == 0).ToList();
                 if (active.Count == 0) return new ShadowSnapshot(null);
                 DateTime since = active.Count == 0 ? DateTime.UtcNow : active.Min(s => s.Logon.Value).ToUniversalTime();
@@ -31,13 +31,13 @@ namespace RdsShadow
                     while (true)
                     {
                         if (events.Count >= 8192 || clock.Elapsed > TimeSpan.FromSeconds(3))
-                            return new ShadowSnapshot("История shadow слишком велика для полного чтения");
+                            return new ShadowSnapshot(L.T("История shadow слишком велика для полного чтения"));
                         using (var record = reader.ReadEvent(TimeSpan.FromSeconds(1)))
                         {
                             if (record == null) break;
                             if (record.Id == 256) break; // RDS restart invalidates earlier connections.
                             if (!record.TimeCreated.HasValue || record.Properties.Count != 4)
-                                return new ShadowSnapshot("Неизвестный формат событий shadow");
+                                return new ShadowSnapshot(L.T("Неизвестный формат событий shadow"));
                             events.Add(new ShadowEvent {
                                 Id = record.Id, Time = record.TimeCreated.Value.ToUniversalTime(),
                                 Admin = Convert.ToString(record.Properties[0].Value, CultureInfo.InvariantCulture),
@@ -56,7 +56,7 @@ namespace RdsShadow
             }
             catch (Exception ex) when (ex is EventLogException || ex is UnauthorizedAccessException
                 || ex is System.Security.SecurityException || ex is FormatException || ex is OverflowException)
-            { return new ShadowSnapshot("Журнал shadow недоступен или имеет неизвестный формат"); }
+            { return new ShadowSnapshot(L.T("Журнал shadow недоступен или имеет неизвестный формат")); }
         }
     }
 }

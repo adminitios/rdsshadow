@@ -54,7 +54,7 @@ namespace RdsShadow
             var matches = (release.Assets ?? new List<ReleaseAsset>()).Where(a => a != null && a.Name == name).ToArray();
             string expected = Repository + "/releases/download/" + release.Tag + "/" + name;
             if (matches.Length != 1 || matches[0].Url != expected || matches[0].Size <= 0 || matches[0].Size > maxSize)
-                throw new InvalidDataException("Выпуск не содержит однозначного проверяемого установщика и контрольных сумм.");
+                throw new InvalidDataException(L.T("Выпуск не содержит однозначного проверяемого установщика и контрольных сумм."));
             return matches[0];
         }
         public static string Checksum(string text, string filename)
@@ -62,7 +62,7 @@ namespace RdsShadow
             var matches = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(line => Regex.Match(line, @"\A([0-9a-fA-F]{64})[ \t]+\*?(.+)\z"))
                 .Where(m => m.Success && m.Groups[2].Value == filename).ToArray();
-            if (matches.Length != 1) throw new InvalidDataException("Контрольная сумма установщика отсутствует или повторяется.");
+            if (matches.Length != 1) throw new InvalidDataException(L.T("Контрольная сумма установщика отсутствует или повторяется."));
             return matches[0].Groups[1].Value.ToLowerInvariant();
         }
         public static bool HashMatches(Stream stream, string expected)

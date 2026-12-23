@@ -96,7 +96,7 @@ namespace RdsShadow
         {
             if (IntPtr.Size != 8 || Marshal.SizeOf(typeof(WtsInfo)) != 216
                 || Marshal.OffsetOf(typeof(WtsInfo), "LastInput").ToInt32() != 192)
-                throw new InvalidOperationException("Неожиданный формат WTS: требуется 64-разрядная Windows.");
+                throw new InvalidOperationException(L.T("Неожиданный формат WTS: требуется 64-разрядная Windows."));
             IntPtr entries;
             int count;
             if (!Enumerate(IntPtr.Zero, 0, 1, out entries, out count)) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -119,17 +119,17 @@ namespace RdsShadow
                         WtsInfo info;
                         try
                         {
-                            if (bytes < Marshal.SizeOf(typeof(WtsInfo))) throw new InvalidOperationException("Неполные данные WTS для сессии " + e.Id);
+                            if (bytes < Marshal.SizeOf(typeof(WtsInfo))) throw new InvalidOperationException(L.T("Неполные данные WTS для сессии ") + e.Id);
                             info = (WtsInfo)Marshal.PtrToStructure(buffer, typeof(WtsInfo));
                         }
                         finally { WTSFreeMemory(buffer); }
                         // Session can disappear/recycle between queries. Never combine different identities.
                         if (!string.Equals(info.User, user, StringComparison.OrdinalIgnoreCase)
                             || !string.Equals(info.Domain, domain, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidOperationException("Список сессий изменился во время чтения. Повторите обновление.");
+                            throw new InvalidOperationException(L.T("Список сессий изменился во время чтения. Повторите обновление."));
                         string sid = Sid(domain, user);
                         if (string.IsNullOrEmpty(sid))
-                            throw new InvalidOperationException("Не удалось определить SID для " + domain + "\\" + user + ". Проверьте доступ к домену.");
+                            throw new InvalidOperationException(L.T("Не удалось определить SID для ") + domain + "\\" + user + L.T(". Проверьте доступ к домену."));
                         result.Add(new Session {
                             Id = e.Id, Account = domain + "\\" + user, Sid = sid, State = info.State,
                             Station = Marshal.PtrToStringUni(e.Station) ?? "", IsCurrent = own == e.Id,
@@ -150,7 +150,7 @@ namespace RdsShadow
             var result = new AccountResult();
             var rows = new Dictionary<string, AccountRow>(StringComparer.OrdinalIgnoreCase);
             foreach (var p in saved.People)
-                rows[p.Sid] = new AccountRow { Sid = p.Sid, Account = p.Account, Name = p.Name, Source = "Сохранённое сопоставление" };
+                rows[p.Sid] = new AccountRow { Sid = p.Sid, Account = p.Account, Name = p.Name, Source = L.T("Сохранённое сопоставление") };
             Action<AccountRow> add = r => {
                 if (string.IsNullOrEmpty(r.Sid)) return;
                 AccountRow old;
@@ -162,7 +162,7 @@ namespace RdsShadow
                 using (var root = new DirectoryEntry("LDAP://RootDSE"))
                 {
                     var dn = Convert.ToString(root.Properties["defaultNamingContext"].Value);
-                    if (string.IsNullOrEmpty(dn)) throw new InvalidOperationException("Домен Active Directory не определён.");
+                    if (string.IsNullOrEmpty(dn)) throw new InvalidOperationException(L.T("Домен Active Directory не определён."));
                     using (var directory = new DirectoryEntry("LDAP://" + dn))
                     using (var search = new DirectorySearcher(directory))
                     {
@@ -191,7 +191,7 @@ namespace RdsShadow
                             bool? disabled = entry.Properties["userAccountControl"].Count > 0 ? (bool?)((Convert.ToInt32(entry.Properties["userAccountControl"][0]) & 2) != 0) : null;
                             add(new AccountRow { Sid = sid.Value, Account = account,
                                 DirectoryName = entry.Properties["displayName"].Count > 0 ? Convert.ToString(entry.Properties["displayName"][0]) : "",
-                                Disabled = disabled, Source = disabled == true ? "Домен · отключена" : "Домен" });
+                                Disabled = disabled, Source = disabled == true ? L.T("Домен · отключена") : L.T("Домен") });
                         }
                     }
                 }
@@ -213,19 +213,19 @@ namespace RdsShadow
                         {
                             var u = (User20)Marshal.PtrToStructure(IntPtr.Add(buffer, i * Marshal.SizeOf(typeof(User20))), typeof(User20));
                             add(new AccountRow { Sid = Sid(Environment.MachineName, u.Name), Account = Environment.MachineName + "\\" + u.Name,
-                                DirectoryName = u.FullName ?? "", Disabled = (u.Flags & 2) != 0, Source = (u.Flags & 2) != 0 ? "Локальная · отключена" : "Локальная" });
+                                DirectoryName = u.FullName ?? "", Disabled = (u.Flags & 2) != 0, Source = (u.Flags & 2) != 0 ? L.T("Локальная · отключена") : L.T("Локальная") });
                         }
                     }
                     finally { if (buffer != IntPtr.Zero) NetApiBufferFree(buffer); }
                 } while (status == 234);
             }
-            catch (Exception ex) { result.Warning += "Локальные пользователи: " + ex.Message + " "; }
+            catch (Exception ex) { result.Warning += L.T("Локальные пользователи: ") + ex.Message + " "; }
             try
             {
                 foreach (var s in savedOnly ? new List<Session>() : Sessions())
-                    if (!rows.ContainsKey(s.Sid)) add(new AccountRow { Sid = s.Sid, Account = s.Account, Source = "Текущая сессия" });
+                    if (!rows.ContainsKey(s.Sid)) add(new AccountRow { Sid = s.Sid, Account = s.Account, Source = L.T("Текущая сессия") });
             }
-            catch (Exception ex) { result.Warning += "Сессии: " + ex.Message; }
+            catch (Exception ex) { result.Warning += L.T("Сессии: ") + ex.Message; }
             result.Rows = rows.Values.OrderBy(r => r.Account, StringComparer.CurrentCultureIgnoreCase).ToList();
             return result;
         }

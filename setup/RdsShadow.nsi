@@ -5,7 +5,7 @@
 !include "x64.nsh"
 !include "FileFunc.nsh"
 Name "RDS Shadow"
-OutFile "..\dist\RdsShadow-1.2.3-setup.exe"
+OutFile "..\dist\RdsShadow-1.3.0-setup.exe"
 InstallDir "$PROGRAMFILES64\RdsShadow"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -26,18 +26,31 @@ Page custom ModePage ModeLeave
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Russian"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+!insertmacro MUI_LANGUAGE "Hindi"
+!insertmacro MUI_LANGUAGE "Spanish"
+!insertmacro MUI_LANGUAGE "PortugueseBR"
+!insertmacro MUI_LANGUAGE "French"
+!insertmacro MUI_LANGUAGE "German"
+!insertmacro MUI_LANGUAGE "Japanese"
+!insertmacro MUI_LANGUAGE "Korean"
+!include "Languages.nsh"
 
 Function .onInit
+  ${IfNot} ${Silent}
+    !insertmacro MUI_LANGDLL_DISPLAY
+  ${EndIf}
   ${IfNot} ${RunningX64}
-    MessageBox MB_ICONSTOP "Требуется 64-разрядная Windows." /SD IDOK
+    MessageBox MB_ICONSTOP "$(RdsX64)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
   SetRegView 64
   ReadRegDWORD $0 HKLM "SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full" "Release"
   ${If} $0 < 461808
-    MessageBox MB_ICONSTOP "Установите .NET Framework 4.7.2 или новее." /SD IDOK
+    MessageBox MB_ICONSTOP "$(RdsNetfx)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
@@ -62,7 +75,7 @@ Function .onInit
         System::Call 'kernel32::WaitForSingleObject(p r2, i 30000) i.r3'
         System::Call 'kernel32::CloseHandle(p r2)'
         ${If} $3 != 0
-          MessageBox MB_ICONSTOP "Программа ещё работает. Закройте её и повторите обновление." /SD IDOK
+          MessageBox MB_ICONSTOP "$(RdsRunning)" /SD IDOK
           SetErrorLevel 1
           Abort
         ${EndIf}
@@ -87,15 +100,15 @@ Function ModePage
   ${If} $Updating == 1
     Abort
   ${EndIf}
-  !insertmacro MUI_HEADER_TEXT "Режим установки" "Помощник системного администратора для поддержки пользователей терминального сервера"
+  !insertmacro MUI_HEADER_TEXT "$(RdsModeTitle)" "$(RdsModeSubtitle)"
   nsDialogs::Create 1018
   Pop $Dialog
-  ${NSD_CreateLabel} 0 0 100% 48u "Обычная установка: программа в Program Files, общая база имён и настроек для администраторов этого сервера в ProgramData."
+  ${NSD_CreateLabel} 0 0 100% 48u "$(RdsModeNormal)"
   Pop $0
-  ${NSD_CreateCheckbox} 0 60u 100% 18u "Портативная версия (настройки рядом с программой)"
+  ${NSD_CreateCheckbox} 0 60u 100% 18u "$(RdsModePortable)"
   Pop $PortableCheck
   ${NSD_SetState} $PortableCheck $Portable
-  ${NSD_CreateLabel} 0 90u 100% 42u "Установка не включает теневой доступ. Режим сервера можно изменить отдельно в настройках программы. Перед обновлением закройте RDS Shadow во всех сеансах."
+  ${NSD_CreateLabel} 0 90u 100% 42u "$(RdsModeInfo)"
   Pop $0
   nsDialogs::Show
 FunctionEnd
@@ -142,7 +155,7 @@ Ready:
   Pop $0
   Pop $1
   ${If} $0 != 0
-    MessageBox MB_ICONSTOP "Не удалось защитить каталог программы. Установка остановлена." /SD IDOK
+    MessageBox MB_ICONSTOP "$(RdsFolderProtection)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
@@ -169,7 +182,7 @@ Ready:
     Pop $0
     Pop $1
     ${If} $0 != 0
-      MessageBox MB_ICONSTOP "Не удалось подготовить общую базу. Установка не завершена." /SD IDOK
+      MessageBox MB_ICONSTOP "$(RdsSharedFail)" /SD IDOK
       SetErrorLevel 1
     Abort
     ${EndIf}
@@ -177,7 +190,7 @@ Ready:
     CreateDirectory "$SMPROGRAMS\RDS Shadow"
     CreateShortcut "$SMPROGRAMS\RDS Shadow\RDS Shadow.lnk" "$INSTDIR\RdsShadow.exe" "" "$INSTDIR\RdsShadow.ico" 0
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayName" "RDS Shadow"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayVersion" "1.2.3"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayVersion" "1.3.0"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "InstallLocation" "$INSTDIR"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow" "DisplayIcon" "$INSTDIR\RdsShadow.ico,0"
@@ -186,19 +199,19 @@ Ready:
   ${EndIf}
   Goto Done
 WrongMode:
-  MessageBox MB_ICONSTOP "В этой папке другой режим установки. Выберите отдельную папку." /SD IDOK
+  MessageBox MB_ICONSTOP "$(RdsWrongMode)" /SD IDOK
   SetErrorLevel 1
   Abort
 NotEmpty:
-  MessageBox MB_ICONSTOP "Выберите новую пустую папку для программы." /SD IDOK
+  MessageBox MB_ICONSTOP "$(RdsEmptyFolder)" /SD IDOK
   SetErrorLevel 1
   Abort
 InUse:
-  MessageBox MB_ICONSTOP "Закройте RDS Shadow во всех сеансах и повторите установку." /SD IDOK
+  MessageBox MB_ICONSTOP "$(RdsCloseInstall)" /SD IDOK
   SetErrorLevel 1
   Abort
 InstallFailed:
-  MessageBox MB_ICONSTOP "Не удалось записать файлы. Закройте программу во всех сеансах и повторите установку." /SD IDOK
+  MessageBox MB_ICONSTOP "$(RdsWriteFail)" /SD IDOK
   SetErrorLevel 1
   Abort
 Done:
@@ -222,10 +235,10 @@ Section "Uninstall"
   RMDir "$SMPROGRAMS\RDS Shadow"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\RdsShadow"
   RMDir "$INSTDIR"
-  MessageBox MB_OK "Программа удалена. Общая база в ProgramData\RdsShadow и параметры теневого доступа сохранены." /SD IDOK
+  MessageBox MB_OK "$(RdsRemoved)" /SD IDOK
   Goto UninstallDone
 UninstallBusy:
-  MessageBox MB_ICONSTOP "Закройте RDS Shadow во всех сеансах и повторите удаление." /SD IDOK
+  MessageBox MB_ICONSTOP "$(RdsCloseRemove)" /SD IDOK
   SetErrorLevel 1
   Abort
 UninstallDone:
